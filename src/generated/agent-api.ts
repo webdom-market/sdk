@@ -921,7 +921,7 @@ export interface components {
             WEB3: components["schemas"]["Money"];
         };
         /** @enum {string} */
-        CurrencyCode: "TON" | "USDT" | "WEB3";
+        CurrencyCode: "TON" | "USDT" | "WEB3" | "NOT" | "WOOF";
         CurrencyCountTotals: {
             TON: number;
             USDT: number;
@@ -955,6 +955,16 @@ export interface components {
              * @description Multiplicative bid step, for example `1.05` for +5%. Always a multiplier, for every
              *     contract family — the two oldest Getgems auction versions store it as a percentage
              *     internally and it is normalized on the way out.
+             *
+             *     It is the relative term only, and the absolute term that accompanies it differs by
+             *     zone, so do not apply one rule to both:
+             *       * `.t.me` primary auction — `max(last_bid + 1 TON, ceil(last_bid * increment))`.
+             *         The 1 TON floor dominates below ~20 TON at a 5% step.
+             *       * `.ton` primary auction — no absolute step at all; the floor is exactly
+             *         `floor(last_bid * 105 / 100)`.
+             *       * secondary auctions — see `DealPricing.min_bid_increment`.
+             *     In every case `price` above already carries the resulting next minimum bid, so
+             *     prefer it over re-deriving the ladder.
              */
             min_bid_increment: number | null;
             /** @description Asking price for a fix-price sale, or `next_min_bid` for an auction. `null` for a swap. */
@@ -974,9 +984,56 @@ export interface components {
             type: components["schemas"]["DealType"];
         };
         DealCapabilities: {
+            /**
+             * @description Whether a bid would be accepted right now. `false` on non-auction deals.
+             *
+             *     This DOES account for `start_time`, but asymmetrically, because the contract does: a
+             *     future `start_time` blocks a bid only when `timing.is_deferred` is `false`. A
+             *     deferred lot that has not opened yet stays biddable — the first bid is what starts it
+             *     (see `timing.is_deferred`).
+             *
+             *     It does NOT tell you how much to attach: see `pricing.bid_msg_value_overhead` and
+             *     `pricing.bid_gas_value`.
+             */
             bid_available: boolean;
+            /**
+             * @description Whether a cancel would succeed right now — restricted to the genuine cancel, never
+             *     settlement (see `settlement_available`).
+             *
+             *     On an auction that means the lot is still ACTIVE and has NO bids; a zero-bid cancel is
+             *     time-unrestricted and works before `start_time` and mid-window alike. Once a bid
+             *     stands, the cancel op throws until the auction has ended, and after that it settles
+             *     rather than cancels. On a fix-price sale it means the sale is ACTIVE. On a swap it
+             *     means the swap is still awaiting a participant — note that for a swap, expiry is a
+             *     REASON to cancel, not a bar, and that a swap declined before expiry keeps a future
+             *     `valid_until` forever, so `state` and not `valid_until` is what governs.
+             *
+             *     The flag cannot express sender scope, and the contracts do: the zero-bid auction
+             *     cancel is seller-or-admin only, and a buyer agent sending it gets an
+             *     incorrect-sender rejection.
+             */
             cancellation_available: boolean;
+            /**
+             * @description Whether a purchase would be accepted right now. On a fix-price sale this carries the
+             *     contract's domain-freshness precondition as well as the deal's own validity: every
+             *     sale family asserts, separately from `valid_until`, that the held domain was renewed
+             *     within the last 365 days, and rejects with exit code 45 otherwise. Auto-renew lets
+             *     `valid_until` run far past that point, so `valid_until > now` alone is not sufficient
+             *     and this flag can be `false` on a sale whose `valid_until` is years away.
+             *     Telegram-username sales are exempt from the freshness rule.
+             */
             purchase_available: boolean;
+            /**
+             * @description Whether the auction's cancel/stop op would SETTLE it right now — the lot is ACTIVE,
+             *     has a standing bid, and `valid_until` has passed. This is a different action from
+             *     `cancellation_available` even though the contracts share one op code for both: it
+             *     pays the seller and transfers the domains to the last bidder, and it additionally
+             *     accepts the last bidder as sender, not only the seller or admin.
+             *
+             *     `false` on fix-price sales, swaps, and any auction that is not past its end with a
+             *     bid standing.
+             */
+            settlement_available?: boolean;
         };
         DealEnvelope: components["schemas"]["BaseEnvelope"] & {
             data: components["schemas"]["Deal"];
@@ -988,6 +1045,75 @@ export interface components {
             page_info: components["schemas"]["PageInfo"];
         };
         DealPricing: {
+            /**
+             * @description How a bid is denominated. `true` for TON-settled auctions, where the bid IS the
+             *     message value and `bid_msg_value_overhead` must be added to it. `false` for
+             *     jetton-settled auctions, where `next_min_bid` is a jetton amount transferred
+             *     UNCHANGED and the TON requirement rides separately on the transfer
+             *     (`bid_gas_value`). `null` on non-auction deals.
+             */
+            bid_amount_is_msg_value?: boolean | null;
+            /**
+             * @description Minimum TON that must ride on a JETTON bid — the `forward_ton_amount` of the TEP-74
+             *     transfer, since the jetton wallet forwards the notification with PAY_GAS_SEPARATELY
+             *     and the contract asserts on the notification's own value. Always in TON, and never
+             *     added to the jetton amount: the transferred jettons are compared to `next_min_bid`
+             *     verbatim.
+             *
+             *     Falling short is rejected with `EXC_OUT_OF_GAS` (13), NOT `EXC_BID_TOO_LOW`, and the
+             *     jettons are returned as a transfer notification whose comment is literally
+             *     `Error. Code 13` — that string is the machine-readable detection signal. Note also
+             *     that a `forward_ton_amount` of 0 suppresses the notification entirely, so the jettons
+             *     land in the auction's wallet with no bid ever registering.
+             *
+             *     Over-attaching here IS safe, unlike `bid_msg_value_overhead`: the surplus stays on
+             *     the auction's TON balance and never joins the registered jetton bid. The published
+             *     figure already carries a one-sided margin and includes every optional branch.
+             *
+             *     `null` on TON-settled auctions, on getgems/telemint auctions, and on non-auction
+             *     deals.
+             */
+            bid_gas_value?: components["schemas"]["Money"] | null;
+            /**
+             * @description TON to attach ON TOP OF `pricing.next_min_bid` when bidding on this specific deal.
+             *     Always in TON. Prefer this over `/marketplace/config`'s deprecated
+             *     `webdom_auction_bid_overhead`, which is a single scalar and is wrong for most deals.
+             *
+             *     A webdom TON auction subtracts a reserve from the message value BEFORE checking it
+             *     against the minimum, so a bid of exactly `next_min_bid` is rejected with
+             *     `EXC_BID_TOO_LOW` (61). The rejection is non-bouncing: the funds come back, the bid
+             *     never registers, and the window keeps ticking — there is no error to catch. The
+             *     amount is neither flat nor universal: it changed twice across deployed code
+             *     revisions of the single-domain family, and the multiple-domain family scales it with
+             *     `domains_total`, which is why it is published per deal rather than as a constant.
+             *
+             *     Sizing is one-sided in BOTH directions: the surplus is registered as part of your own
+             *     bid, so over-attaching outbids yourself by it. Attach exactly this value.
+             *
+             *     `0` for getgems/telemint auctions, which register the message value verbatim.
+             *     `null` on jetton-settled auctions (use `bid_gas_value`), on non-auction deals, and
+             *     on the one legacy multiple-TON revision whose reserve is a deploy-time storage field
+             *     this API does not index.
+             */
+            bid_msg_value_overhead?: components["schemas"]["Money"] | null;
+            /**
+             * Format: double
+             * @description THIS deal's own commission factor, frozen at deploy. Not the same as
+             *     `/marketplace/config`'s value, which is the PRE-DISCOUNT deploy-time input: each deal
+             *     scales it down by the seller's commission discount at deploy, and it is never updated
+             *     when the marketplace default moves. In practice almost no live deal carries the
+             *     marketplace default.
+             *
+             *     For auctions and fix-price sales the marketplace receives
+             *     `min(price_or_winning_bid * commission_factor, max_commission)`, withheld from the
+             *     SELLER's payout — a buyer sends only the price or bid and never adds it.
+             *     (Purchase offers work the opposite way: the offer's balance is debited by
+             *     `price + commission`, so an offer maker must fund both.)
+             *
+             *     On fix-price sales the contract stores an ABSOLUTE commission and this factor is
+             *     re-derived as `commission / price`, so it is exact only to 1e-4 of price.
+             */
+            commission_factor?: number | null;
             execution_price_ton: components["schemas"]["Money"] | null;
             /** @description Standing highest bid. `null` before the first bid, and on non-auction deals. */
             last_bid_value: components["schemas"]["Money"] | null;
@@ -1000,13 +1126,28 @@ export interface components {
              */
             max_bid_value: components["schemas"]["Money"] | null;
             /**
+             * @description Per-deal cap on the commission — settlement takes `min(bid * commission_factor,
+             *     max_commission)`, so `commission_factor` alone overstates the fee whenever the cap
+             *     binds, which it commonly does. `null` on non-auction deals.
+             */
+            max_commission?: components["schemas"]["Money"] | null;
+            /**
              * Format: double
              * @description Multiplicative bid step, for example `1.05` for +5%. Always a multiplier, for every
              *     contract family — the two oldest Getgems auction versions store it as a percentage
              *     internally and it is normalized on the way out. `next_min_bid` cannot be inverted
              *     into this value — it is `max(last_bid_value * min_bid_increment, last_bid_value +
-             *     0.1 TON)`, and on a cheap auction the absolute floor wins — so both terms are
-             *     published. `null` on non-auction deals.
+             *     absolute_step)`, and on a cheap auction the absolute floor wins — so both terms are
+             *     published.
+             *
+             *     The absolute step is family-dependent, and is NOT always 0.1 TON:
+             *       * TON auctions (`simple_ton`, `multiple_ton`) — 0.1 TON.
+             *       * `multiple_jetton` — 1000 base units of the settlement jetton.
+             *       * `simple_jetton` — none; the relative term is the whole rule.
+             *       * `.ton` primary auctions (the `current_sale` mirror, not this schema) have no
+             *         absolute step at all: the floor is exactly `floor(last_bid_value * 105 / 100)`.
+             *
+             *     `null` on non-auction deals.
              */
             min_bid_increment: number | null;
             min_bid_value: components["schemas"]["Money"] | null;
@@ -1035,9 +1176,26 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             /**
-             * @description Whether the auction opens at `start_time` rather than immediately. `false` on
-             *     fix-price sales and swaps. While a deferred auction has not opened,
-             *     `capabilities.bid_available` is `false` even though `valid_until` is still ahead.
+             * @description `valid_until - start_time`, the auction's configured window length. Load-bearing only
+             *     when `valid_until_is_provisional` is `true`, where it — not `valid_until` — is what
+             *     the first bid carries forward. `null` on non-auction deals.
+             */
+            duration_seconds?: number | null;
+            /**
+             * @description Whether the auction is deferred rather than opening immediately. `false` on
+             *     fix-price sales and swaps. The value is the contract getter's already-masked
+             *     `isDeferred && now < start_time`, so `is_deferred == true` implies the auction had
+             *     not opened as of `last_updated_at`.
+             *
+             *     A future `start_time` means two different things depending on this flag, and
+             *     `capabilities.bid_available` reflects both:
+             *       * `is_deferred == true` — the lot IS biddable; the first bid is what STARTS the
+             *         auction, re-anchoring `start_time`/`valid_until` to that moment (see
+             *         `valid_until_is_provisional`).
+             *       * `is_deferred == false` — the lot is NOT biddable until `start_time`; the contract
+             *         rejects the bid with exit code 44 (deal not active) and returns the funds in a
+             *         plain non-bounce message, so do not read the absence of a bounce as success.
+             *     These two cases are exhaustive.
              */
             is_deferred: boolean;
             /** Format: date-time */
@@ -1045,13 +1203,42 @@ export interface components {
             /** Format: date-time */
             start_time: string | null;
             /**
-             * @description Anti-snipe prolongation: a bid landing near the end pushes `valid_until` out by this
-             *     many seconds. Not the same number as `/marketplace/config`'s `min_time_increment`,
-             *     which is the deploy-time floor a seller may configure. `null` on non-auction deals.
+             * @description Anti-snipe prolongation. A bid guarantees at least this many seconds remain: the
+             *     contract sets the end to `max(current_end, bid_time + time_increment_seconds)` — it
+             *     RESETS the deadline to `bid_time + time_increment_seconds` rather than shifting it by
+             *     that amount. Projecting `valid_until + time_increment_seconds` therefore overstates
+             *     the new deadline by however much time was left when the bid landed. Since a bid is
+             *     only accepted while `bid_time < valid_until`, the realised extension is always
+             *     strictly less than the full increment, and a bid arriving at the start of the window
+             *     can extend the auction by as little as one second.
+             *
+             *     Multiple-domain auctions additionally cap the new end at the lot's domain-renewal
+             *     horizon (~1 year from the auction's creation). That cap can only shorten the
+             *     extension; the end time never moves earlier.
+             *
+             *     `timing.valid_until` is re-read from chain on every index pass and is always the
+             *     authoritative deadline — prefer re-polling it over predicting it. Not the same number
+             *     as `/marketplace/config`'s `min_time_increment`, which is the deploy-time floor a
+             *     seller may configure. `null` on non-auction deals.
              */
             time_increment_seconds: number | null;
             /** Format: date-time */
             valid_until: string;
+            /**
+             * @description `true` when this auction is deferred and has not opened yet, in which case
+             *     `valid_until` is an UPPER BOUND rather than the deadline.
+             *
+             *     The first bid re-anchors the window to the bid moment, keeping the DURATION and
+             *     discarding the remaining lead time (`end_time := now + end_time - start_time`), so
+             *     the effective end after a bid at time `T` is
+             *     `T + max(duration_seconds, time_increment_seconds)` — always EARLIER than the
+             *     published `valid_until`, by the full remaining lead, which can be months.
+             *     `valid_until` holds only if nobody bids before `start_time`.
+             *
+             *     `false` on non-auction deals, on auctions that have already opened, and on
+             *     getgems/telemint auctions, whose get-methods re-anchor internally.
+             */
+            valid_until_is_provisional?: boolean;
         };
         /** @enum {string} */
         DealType: "fix_price_sale" | "auction" | "domains_swap";
@@ -1293,12 +1480,28 @@ export interface components {
             name: string;
             promotion_prices: components["schemas"]["MarketplacePromotionPrices"];
             /**
-             * @description Fixed TON padding a bid message must carry **on top of** `pricing.next_min_bid` when
-             *     bidding on a webdom-family auction — that is, a deal whose `version_index` is below
-             *     `100`. The contract subtracts its end-auction, notify-bidder and storage reserves
-             *     from `msg_value` *before* checking the result against the next minimum bid, so a bid
-             *     attaching exactly `next_min_bid` is rejected. The rejection does not bounce: the
-             *     funds come back but the bid never registers and the auction window keeps running.
+             * @deprecated
+             * @description **DEPRECATED — use the per-deal `pricing.bid_msg_value_overhead` and
+             *     `pricing.bid_gas_value` instead.** This scalar is correct for exactly ONE family at
+             *     ONE code revision: a webdom SINGLE-domain TON auction (`type: auction`,
+             *     `pricing.next_min_bid.currency == "TON"`, one entry in `domain_names`) at the current
+             *     code hash, whose contract subtracts its end-auction, notify-bidder and storage
+             *     reserves from `msg_value` *before* checking the result against the next minimum bid.
+             *     A bid attaching exactly `next_min_bid` is rejected with `EXC_BID_TOO_LOW`; the
+             *     rejection does not bounce, so the funds come back but the bid never registers and the
+             *     auction window keeps running.
+             *
+             *     It is WRONG everywhere else, and must NOT be read as covering every deal with
+             *     `version_index` below `100`, as this field previously claimed:
+             *       * single-domain TON auctions on older deployed revisions deduct a different fixed
+             *         amount — up to 0.11 TON, more than double this value;
+             *       * multiple-domain TON auctions deduct a per-domain reserve that scales with
+             *         `domains_total` and already exceeds this value at a single domain;
+             *       * jetton-settled webdom auctions deduct NOTHING from the bid — the transferred
+             *         jetton amount is compared verbatim, so padding it is both dimensionally
+             *         meaningless and harmful — and instead require TON on the transfer notification,
+             *         rejected with `EXC_OUT_OF_GAS` (13) rather than `EXC_BID_TOO_LOW` (61). See
+             *         `pricing.bid_gas_value`.
              *     Getgems-family auctions (`version_index` at or above `100`) credit `msg_value`
              *     verbatim and need no padding.
              */
@@ -1307,6 +1510,21 @@ export interface components {
         MarketplaceConfigEnvelope: components["schemas"]["BaseEnvelope"] & {
             data: components["schemas"]["MarketplaceConfig"];
         };
+        /**
+         * @description Deploy-time defaults for one contract family on the webdom marketplace.
+         *
+         *     `commission_factor*` and `max_commission*` here are the PRE-DISCOUNT inputs to the
+         *     deploy function: each deal scales them down by the seller's commission discount and
+         *     freezes the result in its own storage, and moving the marketplace default never updates
+         *     an already-deployed deal. Read a deal's actual terms from `pricing.commission_factor`
+         *     and `pricing.max_commission` — in practice almost no live deal carries these values.
+         *
+         *     `min_time_increment*` is the floor a seller may configure, not any deal's actual
+         *     anti-snipe increment (see `timing.time_increment_seconds`).
+         *
+         *     This endpoint describes the WEBDOM marketplace only; it says nothing about
+         *     getgems-family or Fragment deals, which make up a large share of the catalog.
+         */
         MarketplaceDeployConfig: {
             alias: string;
             code_hash: string;
@@ -1346,6 +1564,13 @@ export interface components {
         MarketRecordBase: {
             address: components["schemas"]["AddressObject"];
             domain_names: string[];
+            /**
+             * @description The contract's own `domains_total`. Published because the multiple-domain auction and
+             *     sale families scale their per-bid TON reserve by it, so without it
+             *     `pricing.bid_msg_value_overhead` and `pricing.bid_gas_value` cannot be audited.
+             *     May differ from `domain_names.length` while domains are still being transferred in.
+             */
+            domains_total?: number | null;
             /** Format: date-time */
             last_updated_at: string;
             participants: components["schemas"]["MarketParticipants"];
@@ -1398,8 +1623,22 @@ export interface components {
             decimals: number;
         };
         MultipleOfferContract: components["schemas"]["OfferContractBase"] & {
+            /**
+             * @description Every settlement currency present across this offer's rows. More than one entry
+             *     means `pricing.price` is not attributable to an arbitrary name — mixing TON, USDT
+             *     and WEB3 within one offer is the designed case, not an edge case.
+             */
+            distinct_currencies?: components["schemas"]["CurrencyCode"][];
             /** @enum {string} */
             offer_type: "multiple_offer";
+            /**
+             * @description The subset of `domain_names` the contract would actually accept right now —
+             *     unsold, unexpired on that domain's OWN expiry, and funded in that domain's OWN
+             *     currency. `domain_names` lists every unsold domain the offer covers, including
+             *     ones whose sale would be rejected; only the names here are sellable. Present on
+             *     the aggregated `/offers/{address}` record.
+             */
+            sellable_domain_names?: string[];
         } & {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -1513,6 +1752,16 @@ export interface components {
         Offer: components["schemas"]["PurchaseOfferContract"] | components["schemas"]["MultipleOfferContract"];
         OfferCapabilities: {
             cancellation_available: boolean;
+            /**
+             * @description On a `purchase_offer`, whether the offer would accept the domain right now.
+             *
+             *     On a `multiple_offer` this means **at least one domain on this offer is sellable** —
+             *     NOT that any given name in `domain_names` is. Each domain is funded and expires
+             *     independently, so an offer can be `true` here while rejecting a specific domain with
+             *     an out-of-gas or not-enough-jettons error (which returns the NFT, costing the seller
+             *     only the attached gas). Use `sellable_domain_names`, or
+             *     `GET /offers/best?domain=`, for a per-domain answer.
+             */
             sale_available: boolean;
         };
         OfferContractBase: components["schemas"]["MarketRecordBase"] & {
@@ -1526,11 +1775,40 @@ export interface components {
         };
         OfferPricing: {
             /**
+             * @description Marketplace commission on a per-domain `multiple_offer` row, in that row's own
+             *     currency. The offer family works the OPPOSITE way round from auctions and fix-price
+             *     sales: the offer's balance is debited by `price + commission`, so the offer MAKER
+             *     funds it on top of the price rather than it being withheld from the seller — an
+             *     offer whose balance covers only `price` is rejected and the NFT is returned.
+             *     Present only on per-domain rows (`GET /offers/mine`, `GET /offers/best`); `null` on
+             *     the aggregated offer record and on `purchase_offer`s.
+             */
+            commission?: components["schemas"]["Money"] | null;
+            /**
              * @description For a `purchase_offer`, the offered amount. For a `multiple_offer`, the price of the
              *     representative row — the highest-valued active listing, or the latest-expiring row
              *     when none is active. `null` only when the multiple offer has no rows at all.
+             *
+             *     On a `multiple_offer` this is NOT attributable to any particular name in
+             *     `domain_names`: the contract stores an independent (price, currency, expiry, funding)
+             *     tuple PER domain, and a single offer routinely mixes currencies — see
+             *     `distinct_currencies`. The representative row may well be in a different currency
+             *     from the domain you care about. `GET /offers/best?domain=` is the authoritative
+             *     per-domain price/currency/expiry surface.
              */
             price: components["schemas"]["Money"] | null;
+            /**
+             * @description The seller's outstanding counterproposal on a `purchase_offer`, in the offer's own
+             *     currency. Decisive, not informational: raising the offer's price to at least this
+             *     value EXECUTES the purchase immediately at that price rather than merely bidding it
+             *     up, and any price change made while a counterproposal stands costs an extra 0.05 TON
+             *     to the marketplace. It also relaxes the buyer's cancel precondition.
+             *
+             *     `null` when no counterproposal stands, always `null` on a `multiple_offer` (that
+             *     family has no counterproposal mechanism), and always `null` for getgems offers, whose
+             *     get-method has no such field.
+             */
+            seller_price?: components["schemas"]["Money"] | null;
         };
         /** @enum {string} */
         OfferState: "active" | "completed" | "cancelled" | "inactive";
@@ -1866,11 +2144,24 @@ export interface components {
             /** @description Auto-buyer contract that executed the purchase. Present only when `auto_buy` is true. */
             auto_buyer_address?: string & components["schemas"]["AddressObject"];
             /**
-             * @description Amount attached to a `dns_auction_bid`. This is the only amount such a row carries;
-             *     the top-level `price` mirrors it when no normalized sale price exists.
+             * @description The bid the item actually REGISTERED on a `dns_auction_bid` — i.e. the contract's
+             *     `max_bid_amount` / `last_bid` after this transaction, which is the basis for the next
+             *     bid's threshold. This is the only amount such a row carries; the top-level `price`
+             *     mirrors it when no normalized sale price exists.
+             *
+             *     On the two auction-OPENING paths (`auction_started: true`) this is the value the item
+             *     received, which is NOT the value the bidder sent to the collection: the collection
+             *     checks the protocol minimum against its own inbound value and then forwards with fees
+             *     deducted from the amount, so the registered opening bid sits slightly below the
+             *     headline mint price. It is the registered value that governs the ladder, so that is
+             *     what is published here.
              */
             bid_value?: components["schemas"]["Money"] | null;
-            /** @description Marketplace commission withheld from a completed sale. */
+            /**
+             * @description Marketplace commission withheld from a completed sale, denominated in the sale's own
+             *     currency. Absent when the decoded value was implausible for the sale (outside
+             *     `0 .. price`) rather than published as a nonsense figure.
+             */
             commission?: components["schemas"]["Money"] | null;
             /**
              * Format: date-time
@@ -1887,14 +2178,37 @@ export interface components {
             marketplace_address?: (string & components["schemas"]["AddressObject"]) | null;
             /** @description Lower-cased marketplace name, for example `webdom`, `getgems` or `fragment`. */
             marketplace_name?: string | null;
-            /** @description Instant-buy price configured on `put_on_auction`. Zero means "no instant buy". */
+            /**
+             * @description Instant-buy price configured on `put_on_auction`. Zero means "no instant buy".
+             *
+             *     Webdom auctions encode "no instant buy" on-chain as a max-coins sentinel rather than
+             *     as zero (their deploy function forbids zero outright, asserting
+             *     `max_bid > min_bid > 0`), and their raw get-methods return that sentinel unchanged.
+             *     It is normalized to `0` here so this field carries one convention across webdom,
+             *     Fragment, Getgems and Marketapp rows alike.
+             */
             max_bid?: components["schemas"]["Money"] | null;
             /** @description Opening bid configured on `put_on_auction`. */
             min_bid?: components["schemas"]["Money"] | null;
             /**
              * Format: double
-             * @description Multiplicative bid step of a `.t.me` auction, for example `1.05` for +5%. Persisted
-             *     nowhere else, so it is the only way to model a Fragment auction's ladder.
+             * @description Multiplicative bid step of a `.t.me` auction, for example `1.05` for +5%. This is the
+             *     relative term ONLY — it is not the whole ladder. The contract's rule is
+             *
+             *         next_min_bid = max(last_bid + 1 TON,
+             *                            ceil(last_bid * (100 + step_percent) / 100))
+             *
+             *     with an absolute 1 TON floor and a CEILING division on nanotons. A bid below that
+             *     throws exit code 211, and the absolute floor dominates below ~20 TON at a 5% step,
+             *     which is most of the live population — so `last_bid * min_bid_increment` alone
+             *     systematically understates the next legal bid on cheap lots.
+             *
+             *     For a LIVE auction you do not need to model this at all: the authoritative next rung
+             *     is already published as the domain's `current_sale.price`. These fields are for
+             *     reconstructing a ladder forward from history.
+             *
+             *     `.t.me` only. `.ton` primary auctions have NO absolute step — their floor is exactly
+             *     `floor(last_bid * 105 / 100)`.
              */
             min_bid_increment?: number;
             /**
@@ -1918,7 +2232,11 @@ export interface components {
              * @description Auction opening time, for a deferred auction.
              */
             start_time?: string | null;
-            /** @description Anti-snipe prolongation in seconds applied when a late bid lands. */
+            /**
+             * @description Anti-snipe prolongation in seconds. A late bid RESETS the auction end to
+             *     `bid_time + this value`; it is not added to the previous end, so the realised
+             *     extension is always less than this number.
+             */
             time_increment?: number;
         };
         User: {

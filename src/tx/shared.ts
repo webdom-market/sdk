@@ -41,7 +41,23 @@ export type MarketplaceDeployAlias =
     | 'multiple_offer'
     | 'multiple_domain_swap';
 
-export type CurrencyCode = 'TON' | 'USDT' | 'WEB3';
+/**
+ * Every currency a deal can be DENOMINATED in, i.e. everything the agent API can
+ * report. NOT and WOOF are live on mainnet (39 and 5 deals respectively at the time
+ * of writing) and were previously absent here, so `pickDealCurrency` could not even
+ * describe such a deal.
+ *
+ * Strictly wider than what this SDK can BUILD a transaction for -- see
+ * JettonCurrencyCode. Reading and transacting are deliberately separate types:
+ * narrowing this one would make the read path lie about what exists on chain.
+ */
+export type CurrencyCode = 'TON' | 'USDT' | 'WEB3' | 'NOT' | 'WOOF';
+/**
+ * The jettons this SDK can resolve a wallet for and therefore transact in.
+ * `resolveJettonWalletAddress` throws for anything else rather than guessing, so a
+ * NOT- or WOOF-denominated deal fails loudly at build time instead of producing a
+ * message pointed at the wrong jetton wallet.
+ */
 export type JettonCurrencyCode = 'USDT' | 'WEB3';
 
 export function createTxContext(context: WebdomSdkContext, api: WebdomApi): TxContext {
