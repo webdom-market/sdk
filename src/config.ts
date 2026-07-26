@@ -62,7 +62,7 @@ export type WebdomSdkContext = {
     getTonClient(): TonClient4;
 };
 
-export const DEFAULT_WEBDOM_API_BASE_URL = 'https://webdom.market/api/agent/v1';
+export const DEFAULT_WEBDOM_API_BASE_URL = 'https://api.webdom.market/api/agent/v1';
 export const DEFAULT_WEBDOM_TONCENTER_ENDPOINT = 'https://mainnet-v4.tonhubapi.com';
 export const DEFAULT_WEBDOM_CONTRACT_ADDRESSES_INPUT = {
     marketplace: 'EQD7-a6WPtb7w5VgoUfHJmMvakNFgitXPk3sEM8Gf_WEBDOM',

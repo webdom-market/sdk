@@ -21,6 +21,30 @@ async function parseJson(response: Response): Promise<unknown> {
     }
 }
 
+/**
+ * Whether a failed response is worth retrying unchanged.
+ *
+ * This used to read `error.retryable` off the response body, but the agent API
+ * never emitted that field -- the property was advertised in the OpenAPI document
+ * and written by nothing, so the value was always `undefined` and every HTTP
+ * failure looked non-retryable. It has since been removed from the published
+ * schema, so retryability is derived here from the two things the server does
+ * send: the HTTP status and the machine-readable error code.
+ *
+ * Deliberately NOT retryable: every 4xx that describes the request itself, and
+ * the typed token failures -- retrying an expired or revoked credential just
+ * burns the caller's auth-failure budget and earns a 429.
+ */
+function isRetryableFailure(status: number, code?: string): boolean {
+    if (code === 'TOKEN_EXPIRED' || code === 'TOKEN_REVOKED' || code === 'TOKEN_INVALID') {
+        return false;
+    }
+    if (status === 429) {
+        return true;
+    }
+    return status === 502 || status === 503 || status === 504;
+}
+
 function extractErrorPayload(payload: unknown): ErrorEnvelope | null {
     if (!payload || typeof payload !== 'object' || !('error' in payload)) {
         return null;
@@ -152,7 +176,7 @@ export function createTransport(context: WebdomSdkContext) {
                 status: response.status,
                 code: errorPayload?.error.code || 'HTTP_ERROR',
                 details: errorPayload?.error.details,
-                retryable: errorPayload?.error.retryable,
+                retryable: isRetryableFailure(response.status, errorPayload?.error.code),
                 meta: errorPayload?.meta,
                 response: payload,
                 cause: errorPayload ? undefined : payload

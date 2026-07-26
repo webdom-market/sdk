@@ -69,7 +69,7 @@ Each SDK instance keeps its own API base URL, token storage, fetch implementatio
 import { createWebdomSdk } from '@webdom/sdk';
 
 const sdk = createWebdomSdk({
-    apiBaseUrl: 'https://webdom.market/api/agent/v1',
+    apiBaseUrl: 'https://api.webdom.market/api/agent/v1',
     toncenterEndpoint: 'https://mainnet-v4.tonhubapi.com',
     tokenStorage: {
         async getToken() {
@@ -87,7 +87,7 @@ const sdk = createWebdomSdk({
 
 Defaults:
 
-- `apiBaseUrl`: `https://webdom.market/api/agent/v1`
+- `apiBaseUrl`: `https://api.webdom.market/api/agent/v1`
 - `toncenterEndpoint`: `https://mainnet-v4.tonhubapi.com`
 - built-in Webdom contract addresses
 - per-instance in-memory token storage

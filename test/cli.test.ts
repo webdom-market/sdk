@@ -15,7 +15,7 @@ const CATALOG_COMMAND_CASES = [
     {
         name: 'find-available-labels',
         args: ['find-available-labels', '--regex', '^[a-z]{4}$', '--limit', '2', '--has-letter', 'true'],
-        expectedUrl: 'https://webdom.market/api/agent/v1/catalog/domains/available-labels?regex=%5E%5Ba-z%5D%7B4%7D%24&limit=2&has_letter=true',
+        expectedUrl: 'https://api.webdom.market/api/agent/v1/catalog/domains/available-labels?regex=%5E%5Ba-z%5D%7B4%7D%24&limit=2&has_letter=true',
         response: {
             success: true,
             meta: { request_id: 'req-available-labels', api_version: '2026-03-22' },
@@ -68,7 +68,7 @@ const ANALYTICS_AND_MARKETPLACE_COMMAND_CASES = [
     {
         name: 'analytics.market-overview',
         args: ['analytics.market-overview', '--domain-zone', 'ton'],
-        expectedUrl: 'https://webdom.market/api/agent/v1/analytics/market/overview?domain_zone=ton',
+        expectedUrl: 'https://api.webdom.market/api/agent/v1/analytics/market/overview?domain_zone=ton',
         response: {
             success: true,
             meta: { request_id: 'req-market-overview', api_version: '2026-03-22' },
@@ -95,7 +95,7 @@ const ANALYTICS_AND_MARKETPLACE_COMMAND_CASES = [
     {
         name: 'analytics.market-charts',
         args: ['analytics.market-charts', '--domain-zone', 'ton'],
-        expectedUrl: 'https://webdom.market/api/agent/v1/analytics/market/charts?domain_zone=ton',
+        expectedUrl: 'https://api.webdom.market/api/agent/v1/analytics/market/charts?domain_zone=ton',
         response: {
             success: true,
             meta: { request_id: 'req-market-charts', api_version: '2026-03-22' },
@@ -147,7 +147,7 @@ const ANALYTICS_AND_MARKETPLACE_COMMAND_CASES = [
     {
         name: 'analytics.top-sales',
         args: ['analytics.top-sales', '--domain-zone', 'ton', '--sale-segment', 'secondary', '--limit', '2'],
-        expectedUrl: 'https://webdom.market/api/agent/v1/analytics/market/top-sales?domain_zone=ton&sale_segment=secondary&limit=2',
+        expectedUrl: 'https://api.webdom.market/api/agent/v1/analytics/market/top-sales?domain_zone=ton&sale_segment=secondary&limit=2',
         response: {
             success: true,
             meta: { request_id: 'req-top-sales', api_version: '2026-03-22' },
@@ -187,7 +187,7 @@ const ANALYTICS_AND_MARKETPLACE_COMMAND_CASES = [
     {
         name: 'analytics.user-rankings',
         args: ['analytics.user-rankings', '--rating', 'total_purchases_volume', '--limit', '2'],
-        expectedUrl: 'https://webdom.market/api/agent/v1/analytics/users/rankings?rating=total_purchases_volume&limit=2',
+        expectedUrl: 'https://api.webdom.market/api/agent/v1/analytics/users/rankings?rating=total_purchases_volume&limit=2',
         response: {
             success: true,
             meta: { request_id: 'req-user-rankings', api_version: '2026-03-22' },
@@ -226,7 +226,7 @@ const ANALYTICS_AND_MARKETPLACE_COMMAND_CASES = [
     {
         name: 'analytics.jetton-prices',
         args: ['analytics.jetton-prices'],
-        expectedUrl: 'https://webdom.market/api/agent/v1/analytics/prices/jettons',
+        expectedUrl: 'https://api.webdom.market/api/agent/v1/analytics/prices/jettons',
         response: {
             success: true,
             meta: { request_id: 'req-jetton-prices', api_version: '2026-03-22' },
@@ -245,7 +245,7 @@ const ANALYTICS_AND_MARKETPLACE_COMMAND_CASES = [
     {
         name: 'marketplace.config',
         args: ['marketplace.config'],
-        expectedUrl: 'https://webdom.market/api/agent/v1/marketplace/config',
+        expectedUrl: 'https://api.webdom.market/api/agent/v1/marketplace/config',
         response: {
             success: true,
             meta: { request_id: 'req-marketplace-config', api_version: '2026-03-22' },
@@ -1534,7 +1534,7 @@ describe('cli', () => {
 
         expect(exitCode).toBe(0);
         expect(stderr).toEqual([]);
-        expect(seenUrls).toEqual([`https://webdom.market/api/agent/v1/offers/${encodeURIComponent(TEST_ADDRESS)}`]);
+        expect(seenUrls).toEqual([`https://api.webdom.market/api/agent/v1/offers/${encodeURIComponent(TEST_ADDRESS)}`]);
 
         const output = JSON.parse(stdout.join(''));
         expect(output.meta.kind).toBe('ChangeTonSimpleOfferPrice');

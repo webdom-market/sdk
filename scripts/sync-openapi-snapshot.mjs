@@ -6,7 +6,10 @@ const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const sdkSpecPath = path.join(rootDir, 'openapi', 'agent-api-openapi.yaml');
 const mode = process.argv.includes('--copy') ? 'copy' : 'check';
 const strict = process.argv.includes('--strict') || process.env.WEBDOM_OPENAPI_SYNC_STRICT === '1';
-const defaultSourceUrl = 'https://webdom.market/api/docs/agent-api/openapi.yaml';
+// api.webdom.market is the host that actually serves the agent API; webdom.market/api
+// fronts an older backend (it 502s on /api/agent/v1/status), so syncing from there
+// would snapshot a stale spec.
+const defaultSourceUrl = 'https://api.webdom.market/api/docs/agent-api/openapi.yaml';
 const sourceUrl = process.env.WEBDOM_BACK_OPENAPI_URL || defaultSourceUrl;
 const sourceFilePath = process.env.WEBDOM_BACK_OPENAPI_FILE || null;
 

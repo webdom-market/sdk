@@ -7,7 +7,7 @@ import { TEST_ADDRESS, TEST_PUBLIC_KEY, jsonResponse } from './helpers';
 const CATALOG_CASES = [
     {
         name: 'available domain labels',
-        expectedUrl: 'https://webdom.market/api/agent/v1/catalog/domains/available-labels?regex=%5E%5Ba-z%5D%7B4%7D%24&limit=2&has_letter=true',
+        expectedUrl: 'https://api.webdom.market/api/agent/v1/catalog/domains/available-labels?regex=%5E%5Ba-z%5D%7B4%7D%24&limit=2&has_letter=true',
         highLevelCall: (sdk: ReturnType<typeof createWebdomSdk>) => sdk.api.catalog.listAvailableDomainLabels({
             regex: '^[a-z]{4}$',
             limit: 2,
@@ -72,7 +72,7 @@ const CATALOG_CASES = [
 const ANALYTICS_AND_MARKETPLACE_CASES = [
     {
         name: 'marketplace config',
-        expectedUrl: 'https://webdom.market/api/agent/v1/marketplace/config',
+        expectedUrl: 'https://api.webdom.market/api/agent/v1/marketplace/config',
         highLevelCall: (sdk: ReturnType<typeof createWebdomSdk>) => sdk.api.marketplace.getConfig(),
         rawCall: (sdk: ReturnType<typeof createWebdomSdk>) => sdk.raw.marketplace.getConfig(),
         response: {
@@ -134,7 +134,7 @@ const ANALYTICS_AND_MARKETPLACE_CASES = [
     },
     {
         name: 'market overview',
-        expectedUrl: 'https://webdom.market/api/agent/v1/analytics/market/overview?domain_zone=ton',
+        expectedUrl: 'https://api.webdom.market/api/agent/v1/analytics/market/overview?domain_zone=ton',
         highLevelCall: (sdk: ReturnType<typeof createWebdomSdk>) => sdk.api.analytics.getMarketOverview({ domain_zone: 'ton' }),
         rawCall: (sdk: ReturnType<typeof createWebdomSdk>) => sdk.raw.analytics.getMarketOverview({ domain_zone: 'ton' }),
         response: {
@@ -165,7 +165,7 @@ const ANALYTICS_AND_MARKETPLACE_CASES = [
     },
     {
         name: 'market charts',
-        expectedUrl: 'https://webdom.market/api/agent/v1/analytics/market/charts?domain_zone=ton',
+        expectedUrl: 'https://api.webdom.market/api/agent/v1/analytics/market/charts?domain_zone=ton',
         highLevelCall: (sdk: ReturnType<typeof createWebdomSdk>) => sdk.api.analytics.getMarketCharts({ domain_zone: 'ton' }),
         rawCall: (sdk: ReturnType<typeof createWebdomSdk>) => sdk.raw.analytics.getMarketCharts({ domain_zone: 'ton' }),
         response: {
@@ -222,7 +222,7 @@ const ANALYTICS_AND_MARKETPLACE_CASES = [
     },
     {
         name: 'top sales',
-        expectedUrl: 'https://webdom.market/api/agent/v1/analytics/market/top-sales?domain_zone=ton&sale_segment=secondary&limit=2',
+        expectedUrl: 'https://api.webdom.market/api/agent/v1/analytics/market/top-sales?domain_zone=ton&sale_segment=secondary&limit=2',
         highLevelCall: (sdk: ReturnType<typeof createWebdomSdk>) => sdk.api.analytics.listTopSales({
             domain_zone: 'ton',
             sale_segment: 'secondary',
@@ -274,7 +274,7 @@ const ANALYTICS_AND_MARKETPLACE_CASES = [
     },
     {
         name: 'user rankings',
-        expectedUrl: 'https://webdom.market/api/agent/v1/analytics/users/rankings?rating=total_purchases_volume&limit=2',
+        expectedUrl: 'https://api.webdom.market/api/agent/v1/analytics/users/rankings?rating=total_purchases_volume&limit=2',
         highLevelCall: (sdk: ReturnType<typeof createWebdomSdk>) => sdk.api.analytics.listUserRankings({
             rating: 'total_purchases_volume',
             limit: 2
@@ -323,7 +323,7 @@ const ANALYTICS_AND_MARKETPLACE_CASES = [
     },
     {
         name: 'jetton prices',
-        expectedUrl: 'https://webdom.market/api/agent/v1/analytics/prices/jettons',
+        expectedUrl: 'https://api.webdom.market/api/agent/v1/analytics/prices/jettons',
         highLevelCall: (sdk: ReturnType<typeof createWebdomSdk>) => sdk.api.analytics.getJettonPrices(),
         rawCall: (sdk: ReturnType<typeof createWebdomSdk>) => sdk.raw.analytics.getJettonPrices(),
         response: {
