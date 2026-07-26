@@ -44,7 +44,7 @@ jobs:
             - name: OpenAPI source sync check
               run: npm run openapi:sync-check
               env:
-                  WEBDOM_BACK_OPENAPI_URL: https://webdom.market/api/docs/agent-api/openapi.yaml
+                  WEBDOM_BACK_OPENAPI_URL: https://api.webdom.market/api/docs/agent-api/openapi.yaml
                   WEBDOM_OPENAPI_SYNC_STRICT: '1'
 
             - name: SDK OpenAPI verify
