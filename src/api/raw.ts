@@ -2,6 +2,7 @@ import type { WebdomSdkContext } from '../config';
 import { createTransport } from './core/transport';
 import { createRawAnalyticsApi } from './raw/analytics';
 import { createRawAuthApi } from './raw/auth';
+import { createRawAutomationApi } from './raw/automation';
 import { createRawCatalogApi } from './raw/catalog';
 import { createRawDealsApi } from './raw/deals';
 import { createRawDomainsApi } from './raw/domains';
@@ -22,7 +23,8 @@ export function createRawAgentApi(context: WebdomSdkContext) {
         users: createRawUsersApi(transport),
         analytics: createRawAnalyticsApi(transport),
         marketplace: createRawMarketplaceApi(transport),
-        history: createRawHistoryApi(transport)
+        history: createRawHistoryApi(transport),
+        automation: createRawAutomationApi(transport)
     };
 }
 

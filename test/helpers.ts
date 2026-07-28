@@ -7,6 +7,11 @@ export const TEST_PRIVATE_KEY = 'e4b8be65bc79767b68c7431e790e847e6f18d6ebe3009c9
 export const TEST_PUBLIC_KEY = '37419c804f5c5b994db2d69c7da663b6a90ec7e82502547c2754e4d39ad90808';
 
 const CLI_ENV_KEYS = [
+    // Restored after every test, so one case setting WEBDOM_API_BASE_URL cannot silently
+    // redirect a later case that asserts a whole URL.
+    'WEBDOM_API_BASE_URL',
+    'WEBDOM_TONCENTER_ENDPOINT',
+    'WEBDOM_AGENT_TOKEN',
     'WEBDOM_AGENT_TOKEN_FILE',
     'WEBDOM_WALLET_MNEMONIC',
     'WALLET_MNEMONIC',

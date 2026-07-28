@@ -4,6 +4,8 @@ export * from './JettonWallet';
 export * from './Marketplace';
 export * from './NftSale';
 export * from './auctions';
+export * from './autobidders';
+export * from './autobuyers';
 export * from './domainSwaps';
 export * from './fixPriceSales';
 export * from './imports';

@@ -9,6 +9,12 @@ export type CliParamDefinition = {
     aliases?: string[];
     required?: boolean;
     array?: boolean;
+    /**
+     * Array params only: also accept one comma-separated value (`--scopes read,automation`)
+     * as an alternative to repeating the flag. Opt-in, because most array params on this
+     * CLI carry values that may legitimately contain a comma -- a regex, a category label.
+     */
+    commaSeparated?: boolean;
     enum?: readonly string[];
     positionalIndex?: number;
 };

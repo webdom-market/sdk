@@ -69,18 +69,71 @@ function coerceNumber(value: unknown, fieldName: string) {
     throw new Error(`${fieldName} must be a number`);
 }
 
+/**
+ * Every `bigint` param on this CLI is an amount in base units -- nanotons, jetton minor
+ * units, a bid cap, a price cap -- and every one of them is UNSIGNED on the wire and in the
+ * cell builders. The sign check belongs here rather than in the transport: `transport.post`
+ * serialises a `bigint` faithfully, so `-1n` would leave as the string `"-1"` and only fail
+ * at the server, and `sdk.tx.*` would happily encode a negative coin value into a cell.
+ * Rejecting it at the param boundary fails the whole class in one place, with the flag name
+ * attached.
+ */
 function coerceBigInt(value: unknown, fieldName: string) {
+    let parsed: bigint;
+
     if (typeof value === 'bigint') {
-        return value;
-    }
-    if (typeof value === 'number' && Number.isInteger(value)) {
-        return BigInt(value);
-    }
-    if (typeof value === 'string' && /^-?\d+$/.test(value)) {
-        return BigInt(value);
+        parsed = value;
+    } else if (typeof value === 'number' && Number.isInteger(value)) {
+        parsed = BigInt(value);
+    } else if (typeof value === 'string' && /^-?\d+$/.test(value)) {
+        parsed = BigInt(value);
+    } else {
+        throw new Error(`${fieldName} must be an integer`);
     }
 
-    throw new Error(`${fieldName} must be an integer`);
+    if (parsed < 0n) {
+        throw new Error(`${fieldName} must not be negative: amounts are unsigned base units (nanotons or jetton minor units)`);
+    }
+
+    return parsed;
+}
+
+/**
+ * A boolean reaching a `type: 'string'` param is never a value the caller chose.
+ *
+ * `parseArgv` yields `true` for a flag whose next token is another `--flag` or is absent,
+ * so `--idempotency-key --pretty` and a trailing `--domain-address` both arrive here as
+ * `true` -- i.e. the value is MISSING. `String(value)` used to turn that into the literal
+ * string `"true"` and hand it on as a legitimate value, which every downstream guard then
+ * accepts because a non-empty string is exactly what it was checking for.
+ *
+ * The worst case is `--idempotency-key`, where `"true"` is reserved server-side against
+ * `(wallet, route)` for 24 h: the next identical command replays the stored response with
+ * its original, by then expired, `valid_until`, so the caller signs a dead co-signed
+ * payload with no local signal, and any different request under the same accidental key
+ * gets 409 `idempotency_key_reused` for the rest of the day. Every other string param
+ * degrades more quietly -- `"true"` as an address, a regex or a cursor is a nonsense query
+ * that still answers 200.
+ *
+ * Nothing legitimate is lost by refusing. A real value always arrives as a string, the
+ * words `true` and `false` included: `--idempotency-key false` is the token `false`, which
+ * `parseArgv` keeps as the STRING `'false'`, so the documented suppression form still
+ * works. The only way to reach this branch is a missing value or a JSON/config input that
+ * used a boolean where the param is declared a string.
+ */
+function coerceString(value: unknown, fieldName: string) {
+    if (typeof value === 'string') {
+        return value;
+    }
+
+    if (typeof value === 'boolean') {
+        throw new Error(
+            `${fieldName} must be a string with a value, got a boolean: `
+            + `--${fieldName.replace(/_/g, '-')} with no value after it (or followed by another --flag) is a boolean, not a value`
+        );
+    }
+
+    return String(value);
 }
 
 function coerceJson(value: unknown, fieldName: string) {
@@ -103,7 +156,7 @@ function coerceValueByType(type: CliPrimitiveType, value: unknown, fieldName: st
 
     switch (type) {
         case 'string':
-            return typeof value === 'string' ? value : String(value);
+            return coerceString(value, fieldName);
         case 'number':
             return coerceNumber(value, fieldName);
         case 'boolean':
@@ -115,6 +168,27 @@ function coerceValueByType(type: CliPrimitiveType, value: unknown, fieldName: st
         default:
             return value;
     }
+}
+
+/**
+ * The raw value of an array param, flattened to a list. A repeated flag already arrives as
+ * an array; `commaSeparated` additionally splits each string entry, so
+ * `--scopes read,automation` and `--scopes read --scopes automation` are the same input.
+ * Empty segments are dropped rather than passed through as `''`, so a trailing comma is
+ * harmless instead of an enum failure.
+ */
+function toArrayValue(param: CliParamDefinition, value: unknown): unknown[] {
+    const items = Array.isArray(value) ? value : [value];
+
+    if (!param.commaSeparated) {
+        return items;
+    }
+
+    return items.flatMap((item) => (
+        typeof item === 'string'
+            ? item.split(',').map((part) => part.trim()).filter((part) => part.length > 0)
+            : [item]
+    ));
 }
 
 function validateEnum(param: CliParamDefinition, value: unknown) {
@@ -151,7 +225,7 @@ function normalizeCommandInput(command: CliCommandDefinition, rawInput: Record<s
         }
 
         const coerced = param.array
-            ? (Array.isArray(value) ? value : [value]).map((item) => coerceValueByType(param.type, item, param.name))
+            ? toArrayValue(param, value).map((item) => coerceValueByType(param.type, item, param.name))
             : coerceValueByType(param.type, value, param.name);
         validateEnum(param, coerced);
         normalized[param.name] = coerced;

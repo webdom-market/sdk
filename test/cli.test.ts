@@ -75,7 +75,6 @@ const ANALYTICS_AND_MARKETPLACE_COMMAND_CASES = [
             data: {
                 snapshot_updated_at: '2026-03-22T00:00:00Z',
                 domains_count: 1200,
-                domains_on_sale_count: 315,
                 domains_owners: 512,
                 domains_statuses: {
                     expired: 5,
@@ -109,8 +108,6 @@ const ANALYTICS_AND_MARKETPLACE_COMMAND_CASES = [
                         average_price_ton: 210
                     }
                 },
-                total_sales_count: { TON: 15, USDT: 1, WEB3: 0 },
-                total_sales_volume: { TON: 1250, USDT: 40, WEB3: 0 },
                 primary_sales_count: { TON: 10, USDT: 0, WEB3: 0 },
                 primary_sales_volume: { TON: 1000, USDT: 0, WEB3: 0 },
                 secondary_sales_count: { TON: 5, USDT: 1, WEB3: 0 },
@@ -141,7 +138,7 @@ const ANALYTICS_AND_MARKETPLACE_COMMAND_CASES = [
         },
         assertOutput(output: any) {
             expect(output.domains_length['3'].floor_price_ton).toBe(150);
-            expect(output.total_sales_count.TON).toBe(15);
+            expect(output.primary_sales_count.TON).toBe(10);
         }
     },
     {
@@ -158,7 +155,7 @@ const ANALYTICS_AND_MARKETPLACE_COMMAND_CASES = [
                         currency: 'TON',
                         price_native: {
                             amount: '250000000000',
-                            amount_decimal: 250,
+                            amount_decimal: '250',
                             decimals: 9,
                             currency: 'TON'
                         },
@@ -209,8 +206,6 @@ const ANALYTICS_AND_MARKETPLACE_COMMAND_CASES = [
                                 sales_count: 2,
                                 secondary_purchase_volume: null,
                                 secondary_purchases_count: 1,
-                                total_purchase_volume: null,
-                                total_purchases_count: 2,
                                 total_sale_volume: null
                             }
                         }
@@ -261,7 +256,7 @@ const ANALYTICS_AND_MARKETPLACE_COMMAND_CASES = [
                         deploy_type: 'sale',
                         deploy_fee: {
                             amount: '1500000000',
-                            amount_decimal: 1.5,
+                            amount_decimal: '1.5',
                             decimals: 9,
                             currency: 'TON'
                         }
@@ -270,7 +265,7 @@ const ANALYTICS_AND_MARKETPLACE_COMMAND_CASES = [
                 promotion_prices: {
                     move_up_price: {
                         amount: '1000',
-                        amount_decimal: 1,
+                        amount_decimal: '1',
                         decimals: 3,
                         currency: 'WEB3'
                     },
@@ -278,13 +273,13 @@ const ANALYTICS_AND_MARKETPLACE_COMMAND_CASES = [
                         '86400': {
                             hot_price: {
                                 amount: '2500',
-                                amount_decimal: 2.5,
+                                amount_decimal: '2.5',
                                 decimals: 3,
                                 currency: 'WEB3'
                             },
                             colored_price: {
                                 amount: '4000',
-                                amount_decimal: 4,
+                                amount_decimal: '4',
                                 decimals: 3,
                                 currency: 'WEB3'
                             }
@@ -1831,6 +1826,731 @@ describe('cli', () => {
         });
     });
 
+    it('routes automation.bidder-domains and carries counts alongside items', async () => {
+        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'webdom-sdk-'));
+        const tokenFile = path.join(tempDir, 'token.txt');
+        trackTempPath(tempDir);
+        await fs.writeFile(tokenFile, 'automation-token', 'utf8');
+
+        const seenUrls: string[] = [];
+        globalThis.fetch = async (input) => {
+            seenUrls.push(String(input));
+            return jsonResponse({
+                success: true,
+                meta: { request_id: 'req-bidder-domains', api_version: '2026-03-22' },
+                page_info: { next_cursor: 'cursor-2', has_more: true },
+                data: {
+                    items: [
+                        {
+                            domain_address: TEST_ADDRESS,
+                            domain_name: 'gold.ton',
+                            active: false,
+                            inactive_reason: 'auction_address_mismatch',
+                            blocked_reason: null
+                        }
+                    ],
+                    counts: { tracked: 61 }
+                }
+            });
+        };
+
+        const stdout: string[] = [];
+        const stderr: string[] = [];
+        const exitCode = await runCli(
+            ['automation.bidder-domains', '--token-file', tokenFile, '--status', 'active', '--limit', '2'],
+            {
+                stdout: (value) => stdout.push(value),
+                stderr: (value) => stderr.push(value)
+            }
+        );
+
+        expect(exitCode).toBe(0);
+        expect(stderr).toEqual([]);
+        expect(seenUrls).toEqual([
+            'https://api.webdom.market/api/agent/v1/automation/bidder/domains?status=active&limit=2'
+        ]);
+
+        const output = JSON.parse(stdout.join(''));
+        expect(output.counts.tracked).toBe(61);
+        expect(output.items[0].inactive_reason).toBe('auction_address_mismatch');
+        expect(output.pageInfo.hasMore).toBe(true);
+    });
+
+    it('forwards the server-prepared BOC verbatim for build-autobid-add-domains-tx', async () => {
+        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'webdom-sdk-'));
+        const tokenFile = path.join(tempDir, 'token.txt');
+        trackTempPath(tempDir);
+        await fs.writeFile(tokenFile, 'automation-token', 'utf8');
+
+        const seenUrls: string[] = [];
+        const seenBodies: string[] = [];
+        let idempotencyKey: string | null = null;
+        globalThis.fetch = async (input, init) => {
+            seenUrls.push(String(input));
+            seenBodies.push(String(init?.body));
+            idempotencyKey = init?.headers instanceof Headers ? init.headers.get('Idempotency-Key') : null;
+
+            return jsonResponse({
+                success: true,
+                meta: { request_id: 'req-add-domains', api_version: '2026-03-22' },
+                data: {
+                    autobidder_address: TEST_ADDRESS,
+                    int_seqno: 7,
+                    commission: { amount: '1000000000', decimals: 9, currency: 'TON', amount_decimal: '1' },
+                    domains: [{ domain_name: 'gold.ton', max_bid_amount: { amount: '25000000000' } }],
+                    expiry: '2026-07-27T10:10:00Z',
+                    binding: {
+                        wallet_address: TEST_ADDRESS,
+                        nonce: { kind: 'int_seqno', value: 7 },
+                        expires_at: '2026-07-27T10:10:00Z'
+                    },
+                    completion: {
+                        poll: 'GET /automation/bidder',
+                        satisfied_when: 'int_seqno > 7',
+                        expires_at: '2026-07-27T10:10:00Z'
+                    },
+                    transaction_request: {
+                        valid_until: 1785000000,
+                        messages: [
+                            {
+                                address: TEST_ADDRESS,
+                                amount: { amount: '1050000000', decimals: 9, currency: 'TON', amount_decimal: '1.05' },
+                                payload: 'te6ccgEBAQEAAgAAAA==',
+                                state_init: null
+                            }
+                        ]
+                    }
+                }
+            });
+        };
+
+        const stdout: string[] = [];
+        const stderr: string[] = [];
+        const exitCode = await runCli(
+            [
+                'build-autobid-add-domains-tx',
+                '--token-file', tokenFile,
+                '--domain', 'gold.ton',
+                '--max-bid-amount', '25000000000'
+            ],
+            {
+                stdout: (value) => stdout.push(value),
+                stderr: (value) => stderr.push(value)
+            }
+        );
+
+        expect(exitCode).toBe(0);
+        expect(stderr).toEqual([]);
+        expect(seenUrls).toEqual([
+            'https://api.webdom.market/api/agent/v1/automation/bidder/domains/add/prepare'
+        ]);
+        // The wire body always uses the list form, and the bigint reaches the server as a digit string.
+        expect(JSON.parse(seenBodies[0]!)).toEqual({
+            domains: [{ domain: 'gold.ton', max_bid_amount: '25000000000' }]
+        });
+        expect(idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
+
+        const output = JSON.parse(stdout.join(''));
+        expect(output.messages).toEqual([
+            {
+                address: TEST_ADDRESS,
+                amount: '1050000000',
+                payload: 'te6ccgEBAQEAAgAAAA=='
+            }
+        ]);
+        expect(output.validUntil).toBe(1785000000);
+        expect(output.meta.kind).toBe('AutobidderBatchAddDomains');
+        expect(output.prepare.binding.nonce.value).toBe(7);
+        expect(output.prepare.completion.poll).toBe('GET /automation/bidder');
+    });
+
+    it('puts the domain in the path and omits untouched fields for build-autobid-update-domain-tx', async () => {
+        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'webdom-sdk-'));
+        const tokenFile = path.join(tempDir, 'token.txt');
+        trackTempPath(tempDir);
+        await fs.writeFile(tokenFile, 'automation-token', 'utf8');
+
+        const seenUrls: string[] = [];
+        const seenBodies: string[] = [];
+        globalThis.fetch = async (input, init) => {
+            seenUrls.push(String(input));
+            seenBodies.push(String(init?.body));
+
+            return jsonResponse({
+                success: true,
+                meta: { request_id: 'req-update-domain' },
+                data: {
+                    autobidder_address: TEST_ADDRESS,
+                    int_seqno: 12,
+                    domain_address: TEST_ADDRESS,
+                    auction_address: TEST_ADDRESS,
+                    expiry: '2026-07-27T10:10:00Z',
+                    binding: { wallet_address: TEST_ADDRESS, nonce: { kind: 'int_seqno', value: 12 } },
+                    completion: { poll: 'GET /automation/bidder', satisfied_when: 'int_seqno > 12' },
+                    transaction_request: {
+                        valid_until: 1785000000,
+                        messages: [
+                            {
+                                address: TEST_ADDRESS,
+                                amount: { amount: '50000000', decimals: 9, currency: 'TON', amount_decimal: '0.05' },
+                                payload: 'te6ccgEBAQEAAgAAAA==',
+                                state_init: null
+                            }
+                        ]
+                    }
+                }
+            });
+        };
+
+        const stdout: string[] = [];
+        const stderr: string[] = [];
+        const exitCode = await runCli(
+            [
+                'build-autobid-update-domain-tx',
+                '--token-file', tokenFile,
+                '--domain', 'gold.ton',
+                '--max-bid-amount', '40000000000'
+            ],
+            { stdout: (value) => stdout.push(value), stderr: (value) => stderr.push(value) }
+        );
+
+        expect(exitCode).toBe(0);
+        expect(stderr).toEqual([]);
+        // The domain is a PATH segment on this route, not a body field.
+        expect(seenUrls).toEqual([
+            'https://api.webdom.market/api/agent/v1/automation/bidder/domains/gold.ton/update/prepare'
+        ]);
+        // The signed payload replaces the whole entry, so anything the caller did not name must be
+        // ABSENT from the body -- that is what makes the backend default it to the confirmed value.
+        // A `domain` key here would be a 400.
+        expect(JSON.parse(seenBodies[0]!)).toEqual({ max_bid_amount: '40000000000' });
+
+        const output = JSON.parse(stdout.join(''));
+        expect(output.meta.kind).toBe('AutobidderUpdateDomain');
+        expect(output.prepare.binding.nonce.value).toBe(12);
+    });
+
+    it('lets build-autobid-replace-domains-tx send an empty set but refuses a missing one', async () => {
+        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'webdom-sdk-'));
+        const tokenFile = path.join(tempDir, 'token.txt');
+        trackTempPath(tempDir);
+        await fs.writeFile(tokenFile, 'automation-token', 'utf8');
+
+        const seenBodies: string[] = [];
+        globalThis.fetch = async (_input, init) => {
+            seenBodies.push(String(init?.body));
+
+            return jsonResponse({
+                success: true,
+                meta: { request_id: 'req-replace' },
+                data: {
+                    autobidder_address: TEST_ADDRESS,
+                    int_seqno: 3,
+                    commission: { amount: '0', decimals: 9, currency: 'TON', amount_decimal: '0' },
+                    domains: [],
+                    new_domains: [],
+                    removed_domains: [],
+                    stripped_inactive: [],
+                    expiry: '2026-07-27T10:10:00Z',
+                    binding: { wallet_address: TEST_ADDRESS, nonce: { kind: 'int_seqno', value: 3 } },
+                    completion: { poll: 'GET /automation/bidder', satisfied_when: 'int_seqno > 3' },
+                    transaction_request: {
+                        valid_until: 1785000000,
+                        messages: [
+                            {
+                                address: TEST_ADDRESS,
+                                amount: { amount: '50000000', decimals: 9, currency: 'TON', amount_decimal: '0.05' },
+                                payload: 'te6ccgEBAQEAAgAAAA==',
+                                state_init: null
+                            }
+                        ]
+                    }
+                }
+            });
+        };
+
+        // `--domains '[]'` is the documented way to clear the contract: the empty array has to
+        // reach the wire, not be rejected as "no entries" the way the add command rejects it.
+        const stdout: string[] = [];
+        const clearExit = await runCli(
+            ['build-autobid-replace-domains-tx', '--token-file', tokenFile, '--domains', '[]'],
+            { stdout: (value) => stdout.push(value), stderr: () => {} }
+        );
+
+        expect(clearExit).toBe(0);
+        expect(JSON.parse(seenBodies[0]!)).toEqual({ domains: [] });
+        expect(JSON.parse(stdout.join('')).meta.kind).toBe('AutobidderReplaceDomains');
+
+        // Omitting --domains entirely is a different thing and must NOT be read as "no change":
+        // the API treats a missing key as a 400, and the two are one keystroke apart.
+        const stderr: string[] = [];
+        const missingExit = await runCli(
+            ['build-autobid-replace-domains-tx', '--token-file', tokenFile],
+            { stdout: () => {}, stderr: (value) => stderr.push(value) }
+        );
+
+        expect(missingExit).not.toBe(0);
+        expect(stderr.join('')).toContain('--domains');
+        expect(seenBodies).toHaveLength(1);
+    });
+
+    it('composes the nested add_proxy pair for build-autobuy-config-tx and rejects half of it', async () => {
+        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'webdom-sdk-'));
+        const tokenFile = path.join(tempDir, 'token.txt');
+        trackTempPath(tempDir);
+        await fs.writeFile(tokenFile, 'automation-token', 'utf8');
+
+        const seenBodies: string[] = [];
+        globalThis.fetch = async (_input, init) => {
+            seenBodies.push(String(init?.body));
+
+            return jsonResponse({
+                success: true,
+                meta: { request_id: 'req-buyer-config' },
+                data: {
+                    autobuyer_address: TEST_ADDRESS,
+                    commission_factor_bp: 500,
+                    limit_time_window: 3600,
+                    actions_limit: 60,
+                    add_proxy: null,
+                    expiry: '2026-07-27T10:10:00Z',
+                    binding: { wallet_address: TEST_ADDRESS, nonce: null },
+                    completion: { poll: 'GET /automation/buyer', satisfied_when: 'commission_factor_bp == 500' },
+                    transaction_request: {
+                        valid_until: 1785000000,
+                        messages: [
+                            {
+                                address: TEST_ADDRESS,
+                                amount: { amount: '20000000', decimals: 9, currency: 'TON', amount_decimal: '0.02' },
+                                payload: 'te6ccgEBAQEAAgAAAA==',
+                                state_init: null
+                            }
+                        ]
+                    }
+                }
+            });
+        };
+
+        const stdout: string[] = [];
+        const exitCode = await runCli(
+            [
+                'build-autobuy-config-tx',
+                '--token-file', tokenFile,
+                '--commission-factor', '500',
+                '--proxy-sale-code-hash', 'abc123',
+                '--proxy-address', TEST_ADDRESS
+            ],
+            { stdout: (value) => stdout.push(value), stderr: () => {} }
+        );
+
+        expect(exitCode).toBe(0);
+        // The API refuses the flat spellings, so the two flags must arrive nested.
+        expect(JSON.parse(seenBodies[0]!)).toEqual({
+            commission_factor: 500,
+            add_proxy: { sale_code_hash: 'abc123', address: TEST_ADDRESS }
+        });
+        expect(JSON.parse(stdout.join('')).meta.kind).toBe('AutobuyerUpdateConfig');
+
+        const stderr: string[] = [];
+        const halfExit = await runCli(
+            ['build-autobuy-config-tx', '--token-file', tokenFile, '--proxy-address', TEST_ADDRESS],
+            { stdout: () => {}, stderr: (value) => stderr.push(value) }
+        );
+
+        expect(halfExit).not.toBe(0);
+        expect(stderr.join('')).toContain('--proxy-sale-code-hash');
+        expect(seenBodies).toHaveLength(1);
+    });
+
+    it('honours --idempotency-key overrides and the `false` opt-out on prepares', async () => {
+        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'webdom-sdk-'));
+        const tokenFile = path.join(tempDir, 'token.txt');
+        trackTempPath(tempDir);
+        await fs.writeFile(tokenFile, 'automation-token', 'utf8');
+
+        const seenKeys: Array<string | null> = [];
+        globalThis.fetch = async (_input, init) => {
+            seenKeys.push(init?.headers instanceof Headers ? init.headers.get('Idempotency-Key') : null);
+
+            return jsonResponse({
+                success: true,
+                meta: { request_id: 'req-deploy' },
+                data: {
+                    autobidder_address: TEST_ADDRESS,
+                    transaction_request: {
+                        valid_until: 1785000000,
+                        messages: [
+                            {
+                                address: TEST_ADDRESS,
+                                amount: { amount: '5300000000', decimals: 9, currency: 'TON', amount_decimal: '5.3' },
+                                payload: 'te6ccgEBAQEAAgAAAA==',
+                                state_init: null
+                            }
+                        ]
+                    }
+                }
+            });
+        };
+
+        const io = { stdout: () => undefined, stderr: () => undefined };
+        expect(await runCli(['build-autobid-deploy-tx', '--token-file', tokenFile, '--idempotency-key', 'deploy-1'], io)).toBe(0);
+        expect(await runCli(['build-autobid-deploy-tx', '--token-file', tokenFile, '--idempotency-key', 'false'], io)).toBe(0);
+
+        expect(seenKeys).toEqual(['deploy-1', null]);
+    });
+
+    it('reads the claim-nft attach value from GET /automation/bidder rather than /config', async () => {
+        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'webdom-sdk-'));
+        const tokenFile = path.join(tempDir, 'token.txt');
+        trackTempPath(tempDir);
+        await fs.writeFile(tokenFile, 'automation-token', 'utf8');
+
+        const seenUrls: string[] = [];
+        globalThis.fetch = async (input) => {
+            const url = String(input);
+            seenUrls.push(url);
+
+            if (url.endsWith('/automation/bidder')) {
+                return jsonResponse({
+                    success: true,
+                    meta: { request_id: 'req-bidder-status' },
+                    data: {
+                        enabled: true,
+                        bidder: {
+                            address: TEST_ADDRESS,
+                            domains_count: 61,
+                            // Exact for this contract, and well above the flat config constant below.
+                            claim_nft_value: { amount: '640000000', decimals: 9, currency: 'TON', amount_decimal: '0.64' }
+                        },
+                        fee: { fee_per_domain: { amount: '0', decimals: 9, currency: 'TON', amount_decimal: '0' } },
+                        funding: null
+                    }
+                });
+            }
+
+            throw new Error(`Unexpected fetch url: ${url}`);
+        };
+
+        const stdout: string[] = [];
+        const stderr: string[] = [];
+        const exitCode = await runCli(
+            ['build-autobid-claim-nft-tx', '--token-file', tokenFile, '--nft-address', TEST_ADDRESS],
+            {
+                stdout: (value) => stdout.push(value),
+                stderr: (value) => stderr.push(value)
+            }
+        );
+
+        expect(exitCode).toBe(0);
+        expect(stderr).toEqual([]);
+        // Exactly one authenticated GET, and never the public /config route whose flat
+        // claim_nft_value under-covers a contract tracking this many domains.
+        expect(seenUrls).toEqual(['https://api.webdom.market/api/agent/v1/automation/bidder']);
+
+        const output = JSON.parse(stdout.join(''));
+        expect(output.meta.kind).toBe('AutobidderClaimNft');
+        expect(output.messages[0].address).toBe(TEST_ADDRESS);
+        expect(output.messages[0].amount).toBe('640000000');
+    });
+
+    it('reads the bidder remove-domains attach value from the public config route', async () => {
+        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'webdom-sdk-'));
+        const tokenFile = path.join(tempDir, 'token.txt');
+        trackTempPath(tempDir);
+        await fs.writeFile(tokenFile, 'automation-token', 'utf8');
+
+        const seenUrls: string[] = [];
+        globalThis.fetch = async (input) => {
+            const url = String(input);
+            seenUrls.push(url);
+
+            if (url.endsWith('/automation/bidder')) {
+                return jsonResponse({
+                    success: true,
+                    meta: { request_id: 'req-bidder-status' },
+                    data: {
+                        enabled: true,
+                        bidder: {
+                            address: TEST_ADDRESS,
+                            claim_nft_value: { amount: '640000000', decimals: 9, currency: 'TON', amount_decimal: '0.64' }
+                        },
+                        fee: {},
+                        funding: null
+                    }
+                });
+            }
+
+            if (url.endsWith('/automation/bidder/config')) {
+                return jsonResponse({
+                    success: true,
+                    meta: { request_id: 'req-bidder-config' },
+                    data: {
+                        enabled: true,
+                        limits: { max_domains: 250 },
+                        fees: {},
+                        signature_validity_seconds: 300,
+                        wallet_messages: {
+                            user_message_value: { amount: '50000000', decimals: 9, currency: 'TON', amount_decimal: '0.05' },
+                            claim_nft_value: { amount: '100000000', decimals: 9, currency: 'TON', amount_decimal: '0.1' }
+                        }
+                    }
+                });
+            }
+
+            throw new Error(`Unexpected fetch url: ${url}`);
+        };
+
+        const stdout: string[] = [];
+        const stderr: string[] = [];
+        const exitCode = await runCli(
+            ['build-autobid-remove-domains-tx', '--token-file', tokenFile, '--domain-addresses', TEST_ADDRESS],
+            {
+                stdout: (value) => stdout.push(value),
+                stderr: (value) => stderr.push(value)
+            }
+        );
+
+        expect(exitCode).toBe(0);
+        expect(stderr).toEqual([]);
+        expect(seenUrls).toEqual([
+            'https://api.webdom.market/api/agent/v1/automation/bidder',
+            'https://api.webdom.market/api/agent/v1/automation/bidder/config'
+        ]);
+
+        const output = JSON.parse(stdout.join(''));
+        expect(output.meta.kind).toBe('AutobidderBatchRemoveDomains');
+        expect(output.messages[0].amount).toBe('50000000');
+    });
+
+    it('builds an automation message fully offline when both escape hatches are supplied', async () => {
+        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'webdom-sdk-'));
+        const tokenFile = path.join(tempDir, 'token.txt');
+        trackTempPath(tempDir);
+        await fs.writeFile(tokenFile, 'automation-token', 'utf8');
+
+        let fetchCalls = 0;
+        globalThis.fetch = async () => {
+            fetchCalls += 1;
+            throw new Error('build-autobid-withdraw-tx must not call the API when overridden');
+        };
+
+        const stdout: string[] = [];
+        const stderr: string[] = [];
+        const exitCode = await runCli(
+            [
+                'build-autobid-withdraw-tx',
+                '--token-file', tokenFile,
+                '--autobidder-address', TEST_ADDRESS,
+                '--value', '50000000',
+                '--amount', '5000000000'
+            ],
+            {
+                stdout: (value) => stdout.push(value),
+                stderr: (value) => stderr.push(value)
+            }
+        );
+
+        expect(exitCode).toBe(0);
+        expect(stderr).toEqual([]);
+        expect(fetchCalls).toBe(0);
+        expect(JSON.parse(stdout.join('')).meta.kind).toBe('AutobidderWithdraw');
+    });
+
+    it('passes proxy verifiers from automation.buyer-status into the withdraw-nft builder', async () => {
+        const command = resolveCliCommand('build-autobuy-withdraw-nft-tx');
+        expect(command).not.toBeNull();
+
+        const input = prepareCommandInput(
+            command!,
+            [],
+            {
+                nft_address: TEST_ADDRESS,
+                value: '100000000'
+            },
+            undefined,
+            {}
+        );
+
+        const withdrawNft = async (args: unknown) => ({ route: 'withdraw-nft', args });
+        const result = await command!.handler({
+            api: {
+                automation: {
+                    buyer: {
+                        status: async () => ({
+                            buyer: {
+                                address: TEST_ADDRESS,
+                                proxy_verifiers: { ['a'.repeat(64)]: TEST_ADDRESS }
+                            }
+                        })
+                    }
+                }
+            },
+            tx: {
+                automation: {
+                    buyer: {
+                        withdrawNft
+                    }
+                }
+            }
+        } as any, input, { registry: [] });
+
+        expect(result).toEqual({
+            route: 'withdraw-nft',
+            args: {
+                nftAddress: TEST_ADDRESS,
+                proxyVerifiers: { ['a'.repeat(64)]: TEST_ADDRESS },
+                value: 100000000n,
+                nftOwnerAddress: undefined,
+                forwardAmount: undefined,
+                queryId: undefined
+            }
+        });
+    });
+
+    it('rejects a valueless string flag instead of coercing the missing value to "true"', async () => {
+        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'webdom-sdk-'));
+        const tokenFile = path.join(tempDir, 'token.txt');
+        trackTempPath(tempDir);
+        await fs.writeFile(tokenFile, 'automation-token', 'utf8');
+
+        let fetchCalls = 0;
+        globalThis.fetch = async () => {
+            fetchCalls += 1;
+            return jsonResponse({ success: true, meta: { request_id: 'unexpected' }, data: {} });
+        };
+
+        // `--idempotency-key` swallowed by the next flag. Coerced with `String(true)` this
+        // reserves the literal key "true" against (wallet, route) for 24 h server-side, so
+        // a later identical command replays a stored, by then expired, co-signed payload.
+        const stdout: string[] = [];
+        const stderr: string[] = [];
+        const exitCode = await runCli(
+            [
+                'build-autobid-add-domains-tx',
+                '--token-file', tokenFile,
+                '--domain', 'a.ton',
+                '--max-bid-amount', '25000000000',
+                '--idempotency-key',
+                '--pretty'
+            ],
+            {
+                stdout: (value) => stdout.push(value),
+                stderr: (value) => stderr.push(value)
+            }
+        );
+
+        expect(exitCode).toBe(1);
+        expect(stdout).toEqual([]);
+        expect(fetchCalls).toBe(0);
+        expect(JSON.parse(stderr.join('')).message)
+            .toMatch(/^idempotency_key must be a string with a value, got a boolean: --idempotency-key with no value after it/);
+
+        // The whole `type: 'string'` class, not just this one flag: a trailing flag with
+        // no token after it at all is the same missing value.
+        const searchStderr: string[] = [];
+        expect(await runCli(['find-domain', '--regex'], {
+            stdout: (value) => stdout.push(value),
+            stderr: (value) => searchStderr.push(value)
+        })).toBe(1);
+        expect(fetchCalls).toBe(0);
+        expect(JSON.parse(searchStderr.join('')).message)
+            .toMatch(/^regex must be a string with a value, got a boolean/);
+    });
+
+    it('keeps `--idempotency-key false`, the documented opt-out, a string', () => {
+        // The token `false` never becomes a boolean in `parseArgv` -- only a MISSING value
+        // does -- so tightening the string coercion cannot break the suppression form.
+        const command = resolveCliCommand('build-autobid-deploy-tx')!;
+        const input = prepareCommandInput(command, [], { 'idempotency-key': 'false' }, undefined, {});
+
+        expect(input.idempotency_key).toBe('false');
+    });
+
+    it('rejects negative money params before anything reaches the network', async () => {
+        let fetchCalls = 0;
+        globalThis.fetch = async () => {
+            fetchCalls += 1;
+            return jsonResponse({ success: true, meta: { request_id: 'unexpected' }, data: {} });
+        };
+
+        const stdout: string[] = [];
+        const stderr: string[] = [];
+        const exitCode = await runCli(
+            ['build-purchase-tx', '--sale-address', TEST_ADDRESS, '--price', '-1'],
+            {
+                stdout: (value) => stdout.push(value),
+                stderr: (value) => stderr.push(value)
+            }
+        );
+
+        expect(exitCode).toBe(1);
+        expect(stdout).toEqual([]);
+        expect(fetchCalls).toBe(0);
+        expect(JSON.parse(stderr.join(''))).toMatchObject({
+            code: 'CLI_ERROR',
+            message: 'price must not be negative: amounts are unsigned base units (nanotons or jetton minor units)'
+        });
+    });
+
+    it('fails locally for automation commands when no token is configured', async () => {
+        let fetchCalls = 0;
+        globalThis.fetch = async () => {
+            fetchCalls += 1;
+            return jsonResponse({ success: true, meta: { request_id: 'unexpected' }, data: {} });
+        };
+
+        const stdout: string[] = [];
+        const stderr: string[] = [];
+        const exitCode = await runCli(['automation.bidder-status'], {
+            stdout: (value) => stdout.push(value),
+            stderr: (value) => stderr.push(value)
+        });
+
+        expect(exitCode).toBe(1);
+        expect(stdout).toEqual([]);
+        expect(fetchCalls).toBe(0);
+        expect(JSON.parse(stderr.join(''))).toMatchObject({
+            code: 'AUTH_TOKEN_MISSING',
+            status: 401,
+            retryable: false
+        });
+    });
+
+    it('keeps automation.bidder-config public so an agent can discover the feature before minting a token', async () => {
+        const seenUrls: string[] = [];
+        globalThis.fetch = async (input, init) => {
+            seenUrls.push(String(input));
+            expect(init?.headers instanceof Headers ? init.headers.get('Authorization') : null).toBeNull();
+
+            return jsonResponse({
+                success: true,
+                meta: { request_id: 'req-bidder-config' },
+                data: {
+                    enabled: true,
+                    limits: { max_domains: 250, max_domains_per_batch: 50, max_domains_per_replace: 20 },
+                    fees: {},
+                    signature_validity_seconds: 300,
+                    wallet_messages: {
+                        user_message_value: { amount: '50000000', decimals: 9, currency: 'TON', amount_decimal: '0.05' },
+                        claim_nft_value: { amount: '100000000', decimals: 9, currency: 'TON', amount_decimal: '0.1' }
+                    }
+                }
+            });
+        };
+
+        const stdout: string[] = [];
+        const stderr: string[] = [];
+        const exitCode = await runCli(['automation.bidder-config'], {
+            stdout: (value) => stdout.push(value),
+            stderr: (value) => stderr.push(value)
+        });
+
+        expect(exitCode).toBe(0);
+        expect(stderr).toEqual([]);
+        expect(seenUrls).toEqual(['https://api.webdom.market/api/agent/v1/automation/bidder/config']);
+        expect(JSON.parse(stdout.join('')).limits.max_domains_per_replace).toBe(20);
+    });
+
     it('resolves sdk option precedence as CLI > config > env > defaults', async () => {
         const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'webdom-sdk-'));
         const configFile = path.join(tempDir, 'sdk-config.json');
@@ -1942,6 +2662,176 @@ describe('cli', () => {
     });
 
 
+    it('mints an automation-scoped token from the cli, and asks for nothing when scopes are omitted', async () => {
+        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'webdom-sdk-'));
+        const tokenFile = path.join(tempDir, 'token.txt');
+        trackTempPath(tempDir);
+
+        process.env.WEBDOM_AGENT_TOKEN_FILE = tokenFile;
+        process.env.WEBDOM_WALLET_PRIVATE_KEY = TEST_PRIVATE_KEY;
+        process.env.WEBDOM_WALLET_PUBLIC_KEY = TEST_PUBLIC_KEY;
+        process.env.WEBDOM_WALLET_ADDRESS = TEST_ADDRESS;
+
+        const seenUrls: string[] = [];
+        globalThis.fetch = async (input) => {
+            const url = String(input);
+
+            if (url.includes('/auth/ton-proof/payload')) {
+                seenUrls.push(url);
+                return jsonResponse({
+                    success: true,
+                    meta: { request_id: 'req-challenge' },
+                    data: {
+                        challenge_id: 'challenge-1',
+                        payload: 'payload-1',
+                        requested_scopes: ['read', 'automation'],
+                        issued_at: '2026-03-22T00:00:00Z',
+                        expires_at: '2026-03-22T00:05:00Z'
+                    }
+                });
+            }
+
+            if (url.includes('/auth/ton-proof/tokens')) {
+                return jsonResponse({
+                    success: true,
+                    meta: { request_id: 'req-token' },
+                    data: { access_token: 'cli-automation-token', expires_at: '2026-03-22T01:00:00Z' }
+                });
+            }
+
+            throw new Error(`Unexpected fetch url: ${url}`);
+        };
+
+        const stdout: string[] = [];
+        const stderr: string[] = [];
+        const noop = () => {};
+
+        // One comma-separated value and the repeated flag are the same input.
+        expect(await runCli(['auth.get-ton-proof-payload', '--scopes', 'read,automation'], { stdout: noop, stderr })).toBe(0);
+        expect(await runCli(['auth.get-ton-proof-payload', '--scopes', 'read', '--scopes', 'automation'], { stdout: noop, stderr })).toBe(0);
+        // Omitted: the exact request every release before scopes made, `?` and all.
+        expect(await runCli(['auth.get-ton-proof-payload'], { stdout: noop, stderr })).toBe(0);
+        expect(await runCli(['auth.authenticate', '--scopes', 'read,automation'], {
+            stdout: (value) => stdout.push(value),
+            stderr: (value) => stderr.push(value)
+        })).toBe(0);
+
+        expect(stderr).toEqual([]);
+        expect(seenUrls).toEqual([
+            'https://api.webdom.market/api/agent/v1/auth/ton-proof/payload?scopes=read&scopes=automation',
+            'https://api.webdom.market/api/agent/v1/auth/ton-proof/payload?scopes=read&scopes=automation',
+            'https://api.webdom.market/api/agent/v1/auth/ton-proof/payload',
+            'https://api.webdom.market/api/agent/v1/auth/ton-proof/payload?scopes=read&scopes=automation'
+        ]);
+        expect(stdout.join('')).toContain('"access_token":"cli-automation-token"');
+        expect(await fs.readFile(tokenFile, 'utf8')).toBe('cli-automation-token');
+    });
+
+    it('rejects an unknown scope before the challenge request leaves', async () => {
+        let fetchCalls = 0;
+        globalThis.fetch = async () => {
+            fetchCalls += 1;
+            return jsonResponse({ success: true, meta: { request_id: 'unexpected' }, data: {} });
+        };
+
+        const stderr: string[] = [];
+        const exitCode = await runCli(['auth.get-ton-proof-payload', '--scopes', 'read,automatic'], {
+            stdout: () => {},
+            stderr: (value) => stderr.push(value)
+        });
+
+        expect(exitCode).toBe(1);
+        expect(fetchCalls).toBe(0);
+        expect(JSON.parse(stderr.join(''))).toMatchObject({
+            code: 'CLI_ERROR',
+            message: 'scopes item must be one of: read, automation'
+        });
+    });
+
+    it('resolves the autobuy withdraw attach value from the buyer config route', async () => {
+        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'webdom-sdk-'));
+        const tokenFile = path.join(tempDir, 'token.txt');
+        trackTempPath(tempDir);
+        await fs.writeFile(tokenFile, 'automation-token', 'utf8');
+
+        const seenUrls: string[] = [];
+        globalThis.fetch = async (input) => {
+            const url = String(input);
+            seenUrls.push(url);
+
+            if (url.endsWith('/automation/buyer')) {
+                return jsonResponse({
+                    success: true,
+                    meta: { request_id: 'req-buyer-status' },
+                    data: {
+                        buyer: { address: TEST_ADDRESS, proxy_verifiers: {} }
+                    }
+                });
+            }
+
+            if (url.endsWith('/automation/buyer/config')) {
+                return jsonResponse({
+                    success: true,
+                    meta: { request_id: 'req-buyer-config' },
+                    data: {
+                        enabled: true,
+                        eligibility: {},
+                        limits: {},
+                        signature_validity_seconds: 300,
+                        wallet_messages: {
+                            user_message_value: { amount: '10000000', decimals: 9, currency: 'TON', amount_decimal: '0.01' }
+                        }
+                    }
+                });
+            }
+
+            throw new Error(`Unexpected fetch url: ${url}`);
+        };
+
+        const stdout: string[] = [];
+        const stderr: string[] = [];
+        const exitCode = await runCli(['build-autobuy-withdraw-tx', '--token-file', tokenFile], {
+            stdout: (value) => stdout.push(value),
+            stderr: (value) => stderr.push(value)
+        });
+
+        expect(exitCode).toBe(0);
+        expect(stderr).toEqual([]);
+        expect(seenUrls).toEqual([
+            'https://api.webdom.market/api/agent/v1/automation/buyer',
+            'https://api.webdom.market/api/agent/v1/automation/buyer/config'
+        ]);
+
+        const output = JSON.parse(stdout.join(''));
+        expect(output.meta.kind).toBe('AutobuyerWithdraw');
+        expect(output.messages[0].amount).toBe('10000000');
+    });
+
+    it('says why WithdrawNft can never resolve its own value, without spending a request', async () => {
+        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'webdom-sdk-'));
+        const tokenFile = path.join(tempDir, 'token.txt');
+        trackTempPath(tempDir);
+        await fs.writeFile(tokenFile, 'automation-token', 'utf8');
+
+        let fetchCalls = 0;
+        globalThis.fetch = async () => {
+            fetchCalls += 1;
+            return jsonResponse({ success: true, meta: { request_id: 'unexpected' }, data: {} });
+        };
+
+        const stderr: string[] = [];
+        const exitCode = await runCli(
+            ['build-autobuy-withdraw-nft-tx', '--token-file', tokenFile, '--nft-address', TEST_ADDRESS],
+            { stdout: () => {}, stderr: (value) => stderr.push(value) }
+        );
+
+        expect(exitCode).toBe(1);
+        expect(fetchCalls).toBe(0);
+        expect(JSON.parse(stderr.join('')).message).toContain(
+            'WithdrawNft has no published attach value and never will'
+        );
+    });
+
     it('fails locally for auth-required commands when no token is configured', async () => {
         let fetchCalls = 0;
         globalThis.fetch = async () => {
@@ -2009,6 +2899,23 @@ describe('cli', () => {
         };
         expect(schema.name).toBe('find-domain');
         expect(schema.input_schema.properties.query).toBeDefined();
+    });
+
+    it('carries the output description into the schema even when a command declares an output schema', async () => {
+        // `webdom schema` must not say less than `webdom help` does. `automation.buyer-config`
+        // declares the bare `{type: 'object'}` output schema, which used to drop the
+        // description that names `wallet_messages` -- the field that tells a caller
+        // `build-autobuy-withdraw-tx` needs no `--value`.
+        const stdout: string[] = [];
+        expect(await runCli(['schema', 'automation.buyer-config'], {
+            stdout: (value) => stdout.push(value),
+            stderr: () => undefined
+        })).toBe(0);
+
+        const schema = JSON.parse(stdout.join('')) as { output_schema: { type: string; description: string } };
+        expect(schema.output_schema.type).toBe('object');
+        expect(schema.output_schema.description).toContain('wallet_messages');
+        expect(schema.output_schema.description).toContain('build-autobuy-withdraw-nft-tx');
     });
 
     it('renders human help for one command', async () => {

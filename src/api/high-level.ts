@@ -1,5 +1,16 @@
 import type {
+    BidderAddDomainsPrepareRequest,
+    BidderDeployPrepareRequest,
+    BidderReplaceDomainsPrepareRequest,
+    BidderUpdateDomainPrepareRequest,
+    BuyerConfigPrepareRequest,
+    BuyerDeployPrepareRequest,
+    GetAutomationBuyerMatchPreviewParams,
+    GetTonProofPayloadParams,
     ListAuctionBidsParams,
+    ListAutomationBidderActionsParams,
+    ListAutomationBidderDomainsParams,
+    ListAutomationBuyerPurchasesParams,
     ListAvailableDomainLabelsParams,
     ListDealBidsParams,
     ListDealsParams,
@@ -13,14 +24,23 @@ import type {
     SearchUsersParams,
     TonProofTokenExchangeRequest
 } from '../generated/agent-api';
+import type { BidderUpdateDomainPathParams, BuyerTreePrepareBody } from './raw/automation';
 import type { RawAgentApi } from './raw';
+import type { TransportPostOptions } from './core/transport';
 import { unwrapData, unwrapPaginated } from './core/unwrap';
 
 export function createAgentApi(raw: RawAgentApi) {
     return {
         auth: {
-            async getTonProofPayload() {
-                return unwrapData(await raw.auth.getTonProofPayload()).data;
+            /**
+             * Pass `{ scopes: ['read', 'automation'] }` to mint an automation-capable token:
+             * the scope set is frozen at challenge time and cannot be widened afterwards.
+             * The resolved list comes back as `requested_scopes` -- check it before asking
+             * the wallet to sign. Omitting the argument sends no `scopes` parameter and
+             * yields exactly today's `["read"]` challenge.
+             */
+            async getTonProofPayload(query?: GetTonProofPayloadParams) {
+                return unwrapData(await raw.auth.getTonProofPayload(query)).data;
             },
             async exchangeTonProofForToken(body: TonProofTokenExchangeRequest) {
                 return unwrapData(await raw.auth.exchangeTonProofForToken(body)).data;
@@ -128,6 +148,98 @@ export function createAgentApi(raw: RawAgentApi) {
             },
             async listSales(query: ListSalesParams = {}) {
                 return unwrapPaginated(await raw.history.listSales(query));
+            }
+        },
+        automation: {
+            bidder: {
+                /**
+                 * Marketplace-wide Autobidder constants. The one public automation route --
+                 * no token, no scope -- so an agent can discover the feature and its cost
+                 * before asking its user to sign.
+                 *
+                 * `fees.fee_per_domain` here is the LIST price. The caller's own price is
+                 * `fee.fee_per_domain` on `status()`, which is `0` for a TON DNS Club NFT
+                 * holder, and
+                 * `wallet_messages.claim_nft_value` here under-covers a contract tracking
+                 * more than roughly 58 domains -- prefer `bidder.claim_nft_value` from
+                 * `status()` whenever a token is available.
+                 */
+                async config() {
+                    return unwrapData(await raw.automation.bidder.config()).data;
+                },
+                /** Always `200`: a wallet with no contract gets `bidder: null`, never a `404`. */
+                async status() {
+                    return unwrapData(await raw.automation.bidder.status()).data;
+                },
+                /**
+                 * `counts` is carried alongside `items` because it is a sibling of `items`
+                 * inside `data`, not part of `page_info`, and `unwrapPaginated` alone would
+                 * drop it. `counts.tracked` is the contract's own domain counter and is the
+                 * number to reconcile a client-side mirror against.
+                 *
+                 * `status` filters the page, not the feed, so `items` may be shorter than
+                 * `limit` -- or empty -- while `pageInfo.hasMore` is `true`. An empty page is
+                 * not the end of the feed.
+                 */
+                async domains(query: ListAutomationBidderDomainsParams = {}) {
+                    const payload = await raw.automation.bidder.domains(query);
+                    return {
+                        ...unwrapPaginated(payload),
+                        counts: payload.data.counts
+                    };
+                },
+                async actions(query: ListAutomationBidderActionsParams = {}) {
+                    return unwrapPaginated(await raw.automation.bidder.actions(query));
+                },
+                async prepareDeploy(body?: BidderDeployPrepareRequest, options?: TransportPostOptions) {
+                    return unwrapData(await raw.automation.bidder.prepareDeploy(body, options)).data;
+                },
+                async prepareAddDomains(body: BidderAddDomainsPrepareRequest, options?: TransportPostOptions) {
+                    return unwrapData(await raw.automation.bidder.prepareAddDomains(body, options)).data;
+                },
+                async prepareReplaceDomains(body: BidderReplaceDomainsPrepareRequest, options?: TransportPostOptions) {
+                    return unwrapData(await raw.automation.bidder.prepareReplaceDomains(body, options)).data;
+                },
+                async prepareUpdateDomain(
+                    params: BidderUpdateDomainPathParams & BidderUpdateDomainPrepareRequest,
+                    options?: TransportPostOptions
+                ) {
+                    return unwrapData(await raw.automation.bidder.prepareUpdateDomain(params, options)).data;
+                }
+            },
+            buyer: {
+                /** Answers `200` for a TON DNS Club NFT-ineligible caller too; read `eligibility.gated_endpoints`. */
+                async config() {
+                    return unwrapData(await raw.automation.buyer.config()).data;
+                },
+                /** Always `200`: `buyer: null` for a wallet with no contract, eligible or not. */
+                async status() {
+                    return unwrapData(await raw.automation.buyer.status()).data;
+                },
+                /** The confirmed on-chain desired set. Deliberately unpaginated -- capped at 512 generators. */
+                async subscriptions() {
+                    return unwrapData(await raw.automation.buyer.subscriptions()).data;
+                },
+                async purchases(query: ListAutomationBuyerPurchasesParams = {}) {
+                    return unwrapPaginated(await raw.automation.buyer.purchases(query));
+                },
+                /**
+                 * Gated by TON DNS Club NFT ownership, and the one `403` on the buyer read surface.
+                 * Matches on the regex alone, exactly as a subscription does — write any
+                 * length constraint into the pattern itself.
+                 */
+                async matchPreview(query: GetAutomationBuyerMatchPreviewParams) {
+                    return unwrapData(await raw.automation.buyer.matchPreview(query)).data;
+                },
+                async prepareDeploy(body: BuyerDeployPrepareRequest, options?: TransportPostOptions) {
+                    return unwrapData(await raw.automation.buyer.prepareDeploy(body, options)).data;
+                },
+                async prepareTree(body: BuyerTreePrepareBody, options?: TransportPostOptions) {
+                    return unwrapData(await raw.automation.buyer.prepareTree(body, options)).data;
+                },
+                async prepareConfig(body?: BuyerConfigPrepareRequest, options?: TransportPostOptions) {
+                    return unwrapData(await raw.automation.buyer.prepareConfig(body, options)).data;
+                }
             }
         }
     };

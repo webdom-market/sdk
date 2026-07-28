@@ -230,10 +230,21 @@ export function buildCommandSchema(command: CliCommandDefinition) {
         auth_required: command.auth ?? false,
         accepts_input: command.acceptsInput ?? 'object',
         input_schema: buildInputSchema(command),
-        output_schema: command.outputSchema ?? {
-            type: 'object',
-            description: command.outputDescription
-        },
+        /*
+         * `outputDescription` is the ONLY place several response fields are named -- it is
+         * what `webdom help` prints under "Output:" -- so it has to survive into the
+         * machine-readable schema too. A declared `outputSchema` used to replace it wholesale,
+         * which meant every command carrying one (most of them, usually the bare
+         * `{type: 'object'}`) published a schema that said strictly less than its own help
+         * text, and an agent reading only `webdom schema` never saw the difference.
+         * A description the schema declares for itself still wins.
+         */
+        output_schema: command.outputSchema
+            ? { description: command.outputDescription, ...command.outputSchema }
+            : {
+                type: 'object',
+                description: command.outputDescription
+            },
         examples: command.examples,
         global_options: CLI_GLOBAL_OPTIONS
     };

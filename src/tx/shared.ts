@@ -3,7 +3,12 @@ import { Address, beginCell } from '@ton/core';
 
 import type { WebdomApi } from '../api/high-level';
 import type { AddressLike, WebdomContractAddresses, WebdomSdkContext } from '../config';
-import type { Deal, MarketplaceConfig as AgentMarketplaceConfig } from '../generated/agent-api';
+import type {
+    Deal,
+    MarketplaceConfig as AgentMarketplaceConfig,
+    TransactionMessage,
+    TransactionRequest
+} from '../generated/agent-api';
 import type { MessageInfo } from '../contracts';
 import { JettonMinter } from '../contracts';
 
@@ -12,6 +17,13 @@ export type TonConnectMessage = MessageInfo;
 export type PreparedTransaction = {
     messages: TonConnectMessage[];
     queryId?: number;
+    /**
+     * Unix timestamp after which the transaction must not be broadcast. Only set for
+     * SERVER-PREPARED transactions (see `toPreparedTransaction`), where it is the deadline
+     * the backend co-signature was issued under; locally built messages carry no deadline
+     * beyond whatever the wallet applies.
+     */
+    validUntil?: number;
     meta?: {
         kind: string;
         contractAddress?: string;
@@ -42,21 +54,15 @@ export type MarketplaceDeployAlias =
     | 'multiple_domain_swap';
 
 /**
- * Every currency a deal can be DENOMINATED in, i.e. everything the agent API can
- * report. NOT and WOOF are live on mainnet (39 and 5 deals respectively at the time
- * of writing) and were previously absent here, so `pickDealCurrency` could not even
- * describe such a deal.
+ * Every currency a deal can be DENOMINATED in, i.e. everything the agent API can report.
  *
  * Strictly wider than what this SDK can BUILD a transaction for -- see
- * JettonCurrencyCode. Reading and transacting are deliberately separate types:
- * narrowing this one would make the read path lie about what exists on chain.
+ * {@link JettonCurrencyCode}.
  */
 export type CurrencyCode = 'TON' | 'USDT' | 'WEB3' | 'NOT' | 'WOOF';
 /**
  * The jettons this SDK can resolve a wallet for and therefore transact in.
- * `resolveJettonWalletAddress` throws for anything else rather than guessing, so a
- * NOT- or WOOF-denominated deal fails loudly at build time instead of producing a
- * message pointed at the wrong jetton wallet.
+ * `resolveJettonWalletAddress` throws for any other currency.
  */
 export type JettonCurrencyCode = 'USDT' | 'WEB3';
 
@@ -79,6 +85,14 @@ export function parseRequiredBigInt(value: string | undefined | null, message: s
     return BigInt(value);
 }
 
+/**
+ * `options.queryId` is REPORTED, not applied -- it is copied verbatim onto the result and
+ * never reaches the cell, which the caller already built. So it must be the id the cell
+ * actually encodes, not the caller's raw optional argument: a builder that defaults to
+ * `queryId ?? 0` for the cell has to pass the same `?? 0` here, or the broadcast message
+ * carries `0` while the printed transaction carries nothing and the caller has no id to
+ * reconcile the resulting on-chain row against.
+ */
 export function prepareSingle(
     kind: string,
     message: MessageInfo,
@@ -91,6 +105,115 @@ export function prepareSingle(
     return {
         messages: [message],
         queryId: options?.queryId,
+        meta: {
+            kind,
+            contractAddress: options?.contractAddress ? parseAddress(options.contractAddress).toString() : undefined,
+            domainNames: options?.domainNames
+        }
+    };
+}
+
+/*
+ * ---------------------------------------------------------------------------------
+ * SERVER-PREPARED TRANSACTIONS
+ * ---------------------------------------------------------------------------------
+ *
+ * Everything else in `src/tx` builds its own cells locally with `@ton/core` and hands
+ * the result to `prepareSingle`. The `/automation/**\/prepare` routes are the first
+ * exception in this SDK: the backend assembles the message body, signs it, and returns
+ * an opaque base64 BOC. The two adapters below are the ONLY supported way to consume
+ * that shape.
+ *
+ * The rule that follows from it: a server-prepared payload is forwarded VERBATIM and is
+ * never reconstructed, re-encoded or "corrected" client-side. The payload carries a
+ * backend signature over bytes the server chose, so any local rebuild invalidates it.
+ * Concretely, the SDK must never derive an autobidder/autobuyer `stateInit`, never
+ * embed those contracts' code BOCs, and never rewrite the destination or the attached
+ * value -- the deploy payload and its destination come from the prepare response.
+ *
+ * The upside of that line is what keeps this SDK cheap: it never encodes the automation
+ * contracts' storage layout, so a redeploy that changes storage is not a breaking SDK
+ * release. Only the five unsigned, sender-authenticated client ops are built locally.
+ *
+ * Broadcast exactly once. There is no confirm endpoint and no broadcast endpoint on the
+ * agent API; poll the route named by the prepare's `completion.poll` instead. When
+ * `binding.nonce` is `null` the payload has no on-chain replay protection at all, and
+ * `validUntil` / `binding.expires_at` is the whole of it.
+ */
+
+/**
+ * Adapt one API `TransactionMessage` to the SDK's TonConnect message shape.
+ *
+ * Two renames and one unwrap:
+ * - `amount` is a `Money` object on the wire; `MessageInfo.amount` is the bare base-unit
+ *   integer string, so we take `Money.amount` and drop the currency metadata;
+ * - `state_init` becomes `stateInit` (camelCase, and `null` becomes `undefined`);
+ * - `address` is passed through UNCHANGED. It is a plain friendly-address string -- the
+ *   backend emits a plain bounceable friendly string, not an object -- and re-parsing it
+ *   through `Address` would re-encode the bounceable/testnet flags the server chose.
+ */
+export function toTonConnectMessage(message: TransactionMessage): TonConnectMessage {
+    const amount = message.amount?.amount;
+
+    if (typeof amount !== 'string' || !/^[0-9]+$/.test(amount)) {
+        throw new Error(`Prepared transaction message has no valid base-unit amount: ${JSON.stringify(message.amount)}`);
+    }
+    if (message.amount.currency !== 'TON') {
+        throw new Error(
+            `Prepared transaction message is denominated in ${message.amount.currency}, but a message value can only be TON`
+        );
+    }
+
+    return {
+        address: message.address,
+        amount,
+        payload: message.payload,
+        stateInit: message.state_init ?? undefined
+    };
+}
+
+/**
+ * Adapt a prepare response's `transaction_request` envelope to TonConnect messages.
+ *
+ * The envelope is `{valid_until, messages: [{address, amount, payload, state_init}]}`.
+ * `messages` is an array because that is TonConnect's shape, not because a second
+ * element is expected -- all seven prepares return exactly one today.
+ *
+ * `valid_until` is NOT carried by the messages; use `toPreparedTransaction` when the
+ * deadline matters, which is almost always.
+ */
+export function toTonConnectMessages(transactionRequest: TransactionRequest): TonConnectMessage[] {
+    const messages = transactionRequest.messages;
+
+    if (!Array.isArray(messages) || messages.length === 0) {
+        throw new Error('Prepared transaction request contains no messages');
+    }
+
+    return messages.map((message) => toTonConnectMessage(message));
+}
+
+/**
+ * Wrap a prepare response's `transaction_request` in the same `PreparedTransaction` shape
+ * every locally built `sdk.tx.*` helper returns, so a caller's broadcast path does not
+ * have to branch on where the messages came from.
+ *
+ * `valid_until` lands on `validUntil`. It is the same instant as the prepare's top-level
+ * ISO-8601 `expiry` and as `binding.expires_at`, in the encoding a wallet compares
+ * against its own clock -- three encodings of one fact, never three facts.
+ */
+export function toPreparedTransaction(
+    kind: string,
+    transactionRequest: TransactionRequest,
+    options?: {
+        contractAddress?: AddressLike;
+        domainNames?: string[];
+        queryId?: number;
+    }
+): PreparedTransaction {
+    return {
+        messages: toTonConnectMessages(transactionRequest),
+        queryId: options?.queryId,
+        validUntil: transactionRequest.valid_until,
         meta: {
             kind,
             contractAddress: options?.contractAddress ? parseAddress(options.contractAddress).toString() : undefined,

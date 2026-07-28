@@ -2,7 +2,21 @@ import { describe, expect, it } from 'vitest';
 
 import { WebdomApiError } from '../src/api';
 import { createInMemoryTokenStorage, createWebdomSdk } from '../src';
-import { TEST_ADDRESS, TEST_PUBLIC_KEY, jsonResponse } from './helpers';
+import { toPreparedTransaction, toTonConnectMessages } from '../src/tx/shared';
+import { TEST_ADDRESS, TEST_PRIVATE_KEY, TEST_PUBLIC_KEY, jsonResponse } from './helpers';
+
+const TON_PROOF_PAYLOAD_URL = 'https://api.webdom.market/api/agent/v1/auth/ton-proof/payload';
+const TON_PROOF_CHALLENGE_RESPONSE = {
+    success: true,
+    meta: { request_id: 'req-challenge', api_version: '2026-03-22' },
+    data: {
+        challenge_id: 'challenge-1',
+        payload: 'payload-1',
+        requested_scopes: ['read', 'automation'],
+        issued_at: '2026-03-22T00:00:00Z',
+        expires_at: '2026-03-22T00:05:00Z'
+    }
+};
 
 const CATALOG_CASES = [
     {
@@ -93,7 +107,7 @@ const ANALYTICS_AND_MARKETPLACE_CASES = [
                         deploy_type: 'sale',
                         deploy_fee: {
                             amount: '1500000000',
-                            amount_decimal: 1.5,
+                            amount_decimal: '1.5',
                             decimals: 9,
                             currency: 'TON'
                         }
@@ -102,7 +116,7 @@ const ANALYTICS_AND_MARKETPLACE_CASES = [
                 promotion_prices: {
                     move_up_price: {
                         amount: '1000',
-                        amount_decimal: 1,
+                        amount_decimal: '1',
                         decimals: 3,
                         currency: 'WEB3'
                     },
@@ -110,13 +124,13 @@ const ANALYTICS_AND_MARKETPLACE_CASES = [
                         '86400': {
                             hot_price: {
                                 amount: '2500',
-                                amount_decimal: 2.5,
+                                amount_decimal: '2.5',
                                 decimals: 3,
                                 currency: 'WEB3'
                             },
                             colored_price: {
                                 amount: '4000',
-                                amount_decimal: 4,
+                                amount_decimal: '4',
                                 decimals: 3,
                                 currency: 'WEB3'
                             }
@@ -146,7 +160,6 @@ const ANALYTICS_AND_MARKETPLACE_CASES = [
             data: {
                 snapshot_updated_at: '2026-03-22T00:00:00Z',
                 domains_count: 1200,
-                domains_on_sale_count: 315,
                 domains_owners: 512,
                 domains_statuses: {
                     expired: 5,
@@ -184,8 +197,6 @@ const ANALYTICS_AND_MARKETPLACE_CASES = [
                         average_price_ton: 210
                     }
                 },
-                total_sales_count: { TON: 15, USDT: 1, WEB3: 0 },
-                total_sales_volume: { TON: 1250, USDT: 40, WEB3: 0 },
                 primary_sales_count: { TON: 10, USDT: 0, WEB3: 0 },
                 primary_sales_volume: { TON: 1000, USDT: 0, WEB3: 0 },
                 secondary_sales_count: { TON: 5, USDT: 1, WEB3: 0 },
@@ -217,7 +228,7 @@ const ANALYTICS_AND_MARKETPLACE_CASES = [
         assertHighLevel(result: any) {
             expect(result.snapshot_updated_at).toBe('2026-03-22T00:00:00Z');
             expect(result.domains_length['3'].floor_price_ton).toBe(150);
-            expect(result.total_sales_count.TON).toBe(15);
+            expect(result.primary_sales_count.TON).toBe(10);
         }
     },
     {
@@ -246,7 +257,7 @@ const ANALYTICS_AND_MARKETPLACE_CASES = [
                         currency: 'TON',
                         price_native: {
                             amount: '250000000000',
-                            amount_decimal: 250,
+                            amount_decimal: '250',
                             decimals: 9,
                             currency: 'TON'
                         },
@@ -307,8 +318,6 @@ const ANALYTICS_AND_MARKETPLACE_CASES = [
                                 sales_count: 2,
                                 secondary_purchase_volume: null,
                                 secondary_purchases_count: 1,
-                                total_purchase_volume: null,
-                                total_purchases_count: 2,
                                 total_sale_volume: null
                             }
                         }
@@ -345,6 +354,602 @@ const ANALYTICS_AND_MARKETPLACE_CASES = [
         }
     }
 ] as const;
+
+const API_BASE = 'https://api.webdom.market/api/agent/v1';
+
+const META = {
+    request_id: 'req-automation',
+    api_version: '2026-03-22'
+} as const;
+
+/** `PrepareBase` -- the four fields every one of the seven prepares carries. */
+const PREPARE_DATA = {
+    transaction_request: {
+        valid_until: 1774137600,
+        messages: [
+            {
+                address: TEST_ADDRESS,
+                amount: {
+                    amount: '1500000000',
+                    amount_decimal: '1.5',
+                    decimals: 9,
+                    currency: 'TON'
+                },
+                payload: 'te6ccgEBAQEAAgAAAA==',
+                state_init: null
+            }
+        ]
+    },
+    binding: {
+        wallet_address: TEST_ADDRESS,
+        nonce: null,
+        expires_at: '2026-03-22T00:05:00Z'
+    },
+    completion: {
+        poll: 'GET /automation/bidder',
+        satisfied_when: 'status == "active"',
+        expires_at: '2026-03-22T00:05:00Z'
+    },
+    expiry: '2026-03-22T00:05:00Z'
+} as const;
+
+function envelope(data: unknown) {
+    return { success: true, meta: META, data };
+}
+
+function paginatedEnvelope(data: unknown, pageInfo: { next_cursor: string | null; has_more: boolean }) {
+    return { success: true, meta: META, page_info: pageInfo, data };
+}
+
+function errorResponse(status: number, code: string, details?: Record<string, unknown>): Response {
+    return new Response(
+        JSON.stringify({
+            success: false,
+            meta: META,
+            error: { code, message: `${code} raised by a test`, ...(details ? { details } : {}) }
+        }),
+        { status, headers: { 'Content-Type': 'application/json' } }
+    );
+}
+
+function automationSdk(onRequest: (url: string, init: RequestInit | undefined) => Response) {
+    return createWebdomSdk({
+        tokenStorage: createInMemoryTokenStorage('automation-token'),
+        fetch: async (input, init) => onRequest(String(input), init)
+    });
+}
+
+type Sdk = ReturnType<typeof createWebdomSdk>;
+
+const AUTOMATION_READ_CASES = [
+    {
+        name: 'bidder config',
+        expectedUrl: `${API_BASE}/automation/bidder/config`,
+        highLevelCall: (sdk: Sdk) => sdk.api.automation.bidder.config(),
+        rawCall: (sdk: Sdk) => sdk.raw.automation.bidder.config(),
+        response: envelope({
+            enabled: true,
+            limits: { max_domains: 300, max_domains_per_replace: 100 },
+            fees: { fee_per_domain: { amount: '1000000000', amount_decimal: '1', decimals: 9, currency: 'TON' } },
+            wallet_messages: { claim_nft_value: { amount: '100000000', amount_decimal: '0.1', decimals: 9, currency: 'TON' } }
+        }),
+        assertHighLevel(result: any) {
+            expect(result.enabled).toBe(true);
+            expect(result.limits.max_domains_per_replace).toBe(100);
+        }
+    },
+    {
+        name: 'bidder status',
+        expectedUrl: `${API_BASE}/automation/bidder`,
+        highLevelCall: (sdk: Sdk) => sdk.api.automation.bidder.status(),
+        rawCall: (sdk: Sdk) => sdk.raw.automation.bidder.status(),
+        response: envelope({
+            enabled: true,
+            bidder: null,
+            funding: null,
+            fee: { fee_per_domain: { amount: '0', amount_decimal: '0', decimals: 9, currency: 'TON' } }
+        }),
+        assertHighLevel(result: any) {
+            expect(result.bidder).toBeNull();
+            expect(result.funding).toBeNull();
+        }
+    },
+    {
+        name: 'bidder domains',
+        expectedUrl: `${API_BASE}/automation/bidder/domains?status=active&limit=2`,
+        highLevelCall: (sdk: Sdk) => sdk.api.automation.bidder.domains({ status: 'active', limit: 2 }),
+        rawCall: (sdk: Sdk) => sdk.raw.automation.bidder.domains({ status: 'active', limit: 2 }),
+        response: paginatedEnvelope(
+            {
+                counts: { tracked: 41 },
+                items: [
+                    {
+                        domain_name: 'gold.ton',
+                        domain_address: TEST_ADDRESS,
+                        active: true,
+                        current_bid: '3000000000',
+                        max_bid_amount: '9000000000',
+                        blocked_reason: null,
+                        inactive_reason: null,
+                        live_auction: null
+                    }
+                ]
+            },
+            { next_cursor: 'cursor-domains-2', has_more: true }
+        ),
+        assertHighLevel(result: any) {
+            expect(result.items[0].domain_name).toBe('gold.ton');
+            // `counts` is a sibling of `items` inside `data`; unwrapPaginated alone drops it.
+            expect(result.counts).toEqual({ tracked: 41 });
+            expect(result.pageInfo).toEqual({ nextCursor: 'cursor-domains-2', hasMore: true });
+            expect(result.meta.requestId).toBe('req-automation');
+        }
+    },
+    {
+        name: 'bidder actions',
+        expectedUrl: `${API_BASE}/automation/bidder/actions?kind=bid&status=confirmed&limit=2`,
+        highLevelCall: (sdk: Sdk) => sdk.api.automation.bidder.actions({ kind: 'bid', status: 'confirmed', limit: 2 }),
+        rawCall: (sdk: Sdk) => sdk.raw.automation.bidder.actions({ kind: 'bid', status: 'confirmed', limit: 2 }),
+        response: paginatedEnvelope(
+            {
+                items: [
+                    {
+                        id: '9223372036854775807',
+                        kind: 'bid',
+                        status: 'confirmed',
+                        seqno: 12,
+                        rejected: false,
+                        bounced: false,
+                        amount: '3000000000',
+                        domain_address: TEST_ADDRESS,
+                        auction_address: TEST_ADDRESS,
+                        created_at: '2026-03-22T00:00:00Z'
+                    }
+                ]
+            },
+            { next_cursor: null, has_more: false }
+        ),
+        assertHighLevel(result: any) {
+            // 63-bit identifiers stay strings all the way through -- a double would corrupt them.
+            expect(result.items[0].id).toBe('9223372036854775807');
+            expect(result.pageInfo.hasMore).toBe(false);
+        }
+    },
+    {
+        name: 'buyer config',
+        expectedUrl: `${API_BASE}/automation/buyer/config`,
+        highLevelCall: (sdk: Sdk) => sdk.api.automation.buyer.config(),
+        rawCall: (sdk: Sdk) => sdk.raw.automation.buyer.config(),
+        response: envelope({
+            limits: { leaf_cap: 5000, max_commission_factor_bp: 10000 },
+            eligibility: { eligible: false, club_nft_count: 0, required_club_nfts: 1, gated_endpoints: ['GET /automation/buyer/match-preview'] }
+        }),
+        assertHighLevel(result: any) {
+            expect(result.eligibility.eligible).toBe(false);
+            expect(result.eligibility.gated_endpoints).toContain('GET /automation/buyer/match-preview');
+        }
+    },
+    {
+        name: 'buyer status',
+        expectedUrl: `${API_BASE}/automation/buyer`,
+        highLevelCall: (sdk: Sdk) => sdk.api.automation.buyer.status(),
+        rawCall: (sdk: Sdk) => sdk.raw.automation.buyer.status(),
+        response: envelope({
+            buyer: { address: TEST_ADDRESS, status: 'active', confirmed_root: 'root-1', proxy_verifiers: {} },
+            health: 'desynced',
+            next_action: 'POST /automation/buyer/tree/prepare',
+            pending: [{ root: 'root-2', created_at: '2026-03-22T00:00:00Z' }],
+            eligibility: { eligible: true, club_nft_count: 3, required_club_nfts: 1, gated_endpoints: [] }
+        }),
+        assertHighLevel(result: any) {
+            expect(result.health).toBe('desynced');
+            expect(result.pending).toHaveLength(1);
+        }
+    },
+    {
+        name: 'buyer subscriptions',
+        expectedUrl: `${API_BASE}/automation/buyer/subscriptions`,
+        highLevelCall: (sdk: Sdk) => sdk.api.automation.buyer.subscriptions(),
+        rawCall: (sdk: Sdk) => sdk.raw.automation.buyer.subscriptions(),
+        response: envelope({
+            confirmed_root: null,
+            regexes: [],
+            domains: []
+        }),
+        assertHighLevel(result: any) {
+            expect(result.confirmed_root).toBeNull();
+            expect(result.regexes).toEqual([]);
+        }
+    },
+    {
+        name: 'buyer purchases',
+        expectedUrl: `${API_BASE}/automation/buyer/purchases?status=all&query_id=9223372036854775807`,
+        highLevelCall: (sdk: Sdk) => sdk.api.automation.buyer.purchases({ status: 'all', query_id: '9223372036854775807' }),
+        rawCall: (sdk: Sdk) => sdk.raw.automation.buyer.purchases({ status: 'all', query_id: '9223372036854775807' }),
+        response: paginatedEnvelope(
+            {
+                items: [
+                    {
+                        id: '17',
+                        query_id: '9223372036854775807',
+                        kind: 'fix_price',
+                        status: 'sent',
+                        domain_name: 'gold.ton',
+                        domain_address: TEST_ADDRESS,
+                        price: { amount: '5000000000', amount_decimal: '5', decimals: 9, currency: 'TON' },
+                        commission: null,
+                        sale_address: TEST_ADDRESS,
+                        tx_hash: null,
+                        created_at: '2026-03-22T00:00:00Z'
+                    }
+                ]
+            },
+            { next_cursor: null, has_more: false }
+        ),
+        assertHighLevel(result: any) {
+            expect(result.items[0].query_id).toBe('9223372036854775807');
+            expect(result.items[0].tx_hash).toBeNull();
+        }
+    },
+    {
+        name: 'buyer match preview',
+        expectedUrl: `${API_BASE}/automation/buyer/match-preview?pattern=%5E%5Ba-z%5D%7B4%7D%24&zone=ton&sample_limit=2`,
+        highLevelCall: (sdk: Sdk) => sdk.api.automation.buyer.matchPreview({
+            pattern: '^[a-z]{4}$',
+            zone: 'ton',
+            sample_limit: 2
+        }),
+        rawCall: (sdk: Sdk) => sdk.raw.automation.buyer.matchPreview({
+            pattern: '^[a-z]{4}$',
+            zone: 'ton',
+            sample_limit: 2
+        }),
+        response: envelope({
+            pattern: '^[a-z]{4}$',
+            zone: 'ton',
+            engine: 're2',
+            match_count: 420,
+            sample_labels: ['gold', 'mint']
+        }),
+        assertHighLevel(result: any) {
+            expect(result.match_count).toBe(420);
+            // Always false: a subscription matches on the regex alone.
+        }
+    }
+] as const;
+
+const AUTOMATION_PREPARE_CASES = [
+    {
+        name: 'bidder deploy',
+        expectedUrl: `${API_BASE}/automation/bidder/deploy/prepare`,
+        highLevelCall: (sdk: Sdk) => sdk.api.automation.bidder.prepareDeploy({ initial_balance: '2000000000' }),
+        rawCall: (sdk: Sdk) => sdk.raw.automation.bidder.prepareDeploy({ initial_balance: '2000000000' })
+    },
+    {
+        name: 'bidder add domains',
+        expectedUrl: `${API_BASE}/automation/bidder/domains/add/prepare`,
+        highLevelCall: (sdk: Sdk) => sdk.api.automation.bidder.prepareAddDomains({
+            domains: [{ domain: 'gold.ton', max_bid_amount: '9000000000' }]
+        }),
+        rawCall: (sdk: Sdk) => sdk.raw.automation.bidder.prepareAddDomains({
+            domains: [{ domain: 'gold.ton', max_bid_amount: '9000000000' }]
+        })
+    },
+    {
+        name: 'bidder replace domains',
+        expectedUrl: `${API_BASE}/automation/bidder/domains/replace/prepare`,
+        highLevelCall: (sdk: Sdk) => sdk.api.automation.bidder.prepareReplaceDomains({ domains: [], keep_inactive: false }),
+        rawCall: (sdk: Sdk) => sdk.raw.automation.bidder.prepareReplaceDomains({ domains: [], keep_inactive: false })
+    },
+    {
+        name: 'bidder update domain',
+        expectedUrl: `${API_BASE}/automation/bidder/domains/gold.ton/update/prepare`,
+        highLevelCall: (sdk: Sdk) => sdk.api.automation.bidder.prepareUpdateDomain({
+            domain: 'gold.ton',
+            current_bid: '0'
+        }),
+        rawCall: (sdk: Sdk) => sdk.raw.automation.bidder.prepareUpdateDomain({
+            domain: 'gold.ton',
+            current_bid: '0'
+        })
+    },
+    {
+        name: 'buyer deploy',
+        expectedUrl: `${API_BASE}/automation/buyer/deploy/prepare`,
+        highLevelCall: (sdk: Sdk) => sdk.api.automation.buyer.prepareDeploy({
+            regexes: [{ pattern: '^[a-z]{4}$', zone: 'ton', max_price: '5000000000' }]
+        }),
+        rawCall: (sdk: Sdk) => sdk.raw.automation.buyer.prepareDeploy({
+            regexes: [{ pattern: '^[a-z]{4}$', zone: 'ton', max_price: '5000000000' }]
+        })
+    },
+    {
+        name: 'buyer tree',
+        expectedUrl: `${API_BASE}/automation/buyer/tree/prepare`,
+        highLevelCall: (sdk: Sdk) => sdk.api.automation.buyer.prepareTree({
+            domains: [{ name: 'gold.ton', max_price: '5000000000' }]
+        }),
+        rawCall: (sdk: Sdk) => sdk.raw.automation.buyer.prepareTree({
+            domains: [{ name: 'gold.ton', max_price: '5000000000' }]
+        })
+    },
+    {
+        name: 'buyer config',
+        expectedUrl: `${API_BASE}/automation/buyer/config/prepare`,
+        highLevelCall: (sdk: Sdk) => sdk.api.automation.buyer.prepareConfig({ commission_factor: 500 }),
+        rawCall: (sdk: Sdk) => sdk.raw.automation.buyer.prepareConfig({ commission_factor: 500 })
+    }
+] as const;
+
+const RETRYABILITY_CASES = [
+    { name: 'NOT_CONFIGURED at 503 is not retryable', status: 503, code: 'NOT_CONFIGURED', details: { terminal: true }, retryable: false },
+    { name: 'NOT_CONFIGURED without details is still not retryable', status: 503, code: 'NOT_CONFIGURED', details: undefined, retryable: false },
+    { name: 'a plain 503 is retryable', status: 503, code: 'SERVICE_UNAVAILABLE', details: undefined, retryable: true },
+    { name: 'CHAIN_UNAVAILABLE at 503 is retryable', status: 503, code: 'CHAIN_UNAVAILABLE', details: { terminal: false }, retryable: true },
+    {
+        name: 'EXPANSION_PENDING at 503 stays retryable',
+        status: 503,
+        code: 'EXPANSION_PENDING',
+        details: { terminal: false, queue_depth: 12, pending: ['^[a-z]{4}$'] },
+        retryable: true
+    },
+    {
+        name: 'an unknown code carrying terminal:true is not retryable',
+        status: 503,
+        code: 'SOME_FUTURE_TERMINAL_CODE',
+        details: { terminal: true },
+        retryable: false
+    },
+    { name: 'TOKEN_EXPIRED at 401 is not retryable', status: 401, code: 'TOKEN_EXPIRED', details: undefined, retryable: false },
+    { name: '429 is retryable', status: 429, code: 'TOO_MANY_REQUESTS', details: { retry_after_seconds: 3 }, retryable: true }
+] as const;
+
+describe('automation namespace', () => {
+    it.each(AUTOMATION_READ_CASES)('covers $name via high-level and raw namespaces', async (testCase) => {
+        const seenUrls: string[] = [];
+        const sdk = automationSdk((url) => {
+            seenUrls.push(url);
+            return jsonResponse(testCase.response);
+        });
+
+        const result = await testCase.highLevelCall(sdk);
+        const rawResult = await testCase.rawCall(sdk);
+
+        expect(seenUrls).toEqual([testCase.expectedUrl, testCase.expectedUrl]);
+        testCase.assertHighLevel(result);
+        expect(rawResult.meta.request_id).toBe('req-automation');
+        expect(rawResult.data).toEqual(testCase.response.data);
+    });
+
+    it.each(AUTOMATION_PREPARE_CASES)('POSTs $name to its prepare route', async (testCase) => {
+        const seen: { url: string; method?: string }[] = [];
+        const sdk = automationSdk((url, init) => {
+            seen.push({ url, method: init?.method });
+            return jsonResponse(envelope(PREPARE_DATA));
+        });
+
+        const result: any = await testCase.highLevelCall(sdk);
+        const rawResult = await testCase.rawCall(sdk);
+
+        expect(seen).toEqual([
+            { url: testCase.expectedUrl, method: 'POST' },
+            { url: testCase.expectedUrl, method: 'POST' }
+        ]);
+        expect(result.transaction_request.valid_until).toBe(PREPARE_DATA.transaction_request.valid_until);
+        expect(rawResult.data).toEqual(PREPARE_DATA);
+    });
+
+    it('sends the bidder config route without a bearer token and every other route with one', async () => {
+        const seen: { url: string; authorization: string | null }[] = [];
+        const sdk = automationSdk((url, init) => {
+            seen.push({
+                url,
+                authorization: init?.headers instanceof Headers ? init.headers.get('Authorization') : null
+            });
+            return jsonResponse(envelope({ enabled: true, bidder: null }));
+        });
+
+        await sdk.api.automation.bidder.config();
+        await sdk.api.automation.bidder.status();
+        await sdk.api.automation.buyer.config();
+
+        expect(seen[0]?.authorization).toBeNull();
+        expect(seen[1]?.authorization).toBe('Bearer automation-token');
+        expect(seen[2]?.authorization).toBe('Bearer automation-token');
+    });
+
+    it('rejects an automation read locally when no token is configured', async () => {
+        let fetchCalls = 0;
+        const sdk = createWebdomSdk({
+            tokenStorage: createInMemoryTokenStorage(),
+            fetch: async () => {
+                fetchCalls += 1;
+                return jsonResponse(envelope({}));
+            }
+        });
+
+        await expect(sdk.api.automation.bidder.status()).rejects.toMatchObject({
+            name: 'WebdomApiError',
+            code: 'AUTH_TOKEN_MISSING',
+            status: 401
+        });
+        expect(fetchCalls).toBe(0);
+    });
+});
+
+describe('transport body serialization', () => {
+    it('serializes bigint amounts in a prepare body as decimal strings', async () => {
+        let body: string | undefined;
+        const sdk = automationSdk((_url, init) => {
+            body = typeof init?.body === 'string' ? init.body : undefined;
+            return jsonResponse(envelope(PREPARE_DATA));
+        });
+
+        // Exactly what the CLI forwards: `type: 'bigint'` params reach the transport as
+        // JS BigInts, and `JSON.stringify` throws on those without the replacer.
+        await sdk.api.automation.bidder.prepareAddDomains({
+            domains: [
+                {
+                    domain: 'gold.ton',
+                    max_bid_amount: 9000000000n as any,
+                    current_bid: 0n as any
+                }
+            ]
+        } as any);
+
+        expect(body).toBe('{"domains":[{"domain":"gold.ton","max_bid_amount":"9000000000","current_bid":"0"}]}');
+    });
+
+    it('serializes a top-level bigint body field as a decimal string', async () => {
+        let body: string | undefined;
+        const sdk = automationSdk((_url, init) => {
+            body = typeof init?.body === 'string' ? init.body : undefined;
+            return jsonResponse(envelope(PREPARE_DATA));
+        });
+
+        await sdk.api.automation.bidder.prepareDeploy({ initial_balance: 2000000000n as any });
+
+        expect(body).toBe('{"initial_balance":"2000000000"}');
+    });
+
+    it('does not mask a negative bigint -- money params must be rejected upstream', async () => {
+        let body: string | undefined;
+        const sdk = automationSdk((_url, init) => {
+            body = typeof init?.body === 'string' ? init.body : undefined;
+            return jsonResponse(envelope(PREPARE_DATA));
+        });
+
+        await sdk.api.automation.bidder.prepareDeploy({ initial_balance: -1n as any });
+
+        // The replacer is a serialization boundary, not a validator: a nanoton amount is
+        // unsigned, `-1` fails the server's `^[0-9]+$` and comes back as a 400. The CLI's
+        // `coerceBigInt` accepts a leading `-`, so money params are where the sign check
+        // belongs -- this asserts the transport does not quietly launder one into a
+        // valid-looking digit string.
+        expect(body).toBe('{"initial_balance":"-1"}');
+    });
+});
+
+describe('transport idempotency keys', () => {
+    const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+    function captureKeys() {
+        const keys: (string | null)[] = [];
+        const sdk = automationSdk((_url, init) => {
+            keys.push(init?.headers instanceof Headers ? init.headers.get('Idempotency-Key') : null);
+            return jsonResponse(envelope(PREPARE_DATA));
+        });
+        return { keys, sdk };
+    }
+
+    it('sends a fresh uuid on every prepare by default', async () => {
+        const { keys, sdk } = captureKeys();
+
+        await sdk.api.automation.buyer.prepareConfig({ commission_factor: 500 });
+        await sdk.api.automation.buyer.prepareConfig({ commission_factor: 500 });
+
+        expect(keys[0]).toMatch(UUID_PATTERN);
+        expect(keys[1]).toMatch(UUID_PATTERN);
+        expect(keys[0]).not.toBe(keys[1]);
+    });
+
+    it('honours an explicit override so a retry replays the stored response', async () => {
+        const { keys, sdk } = captureKeys();
+
+        await sdk.api.automation.buyer.prepareConfig({ commission_factor: 500 }, { idempotencyKey: 'retry-me-01' });
+        await sdk.raw.automation.buyer.prepareConfig({ commission_factor: 500 }, { idempotencyKey: 'retry-me-01' });
+
+        expect(keys).toEqual(['retry-me-01', 'retry-me-01']);
+    });
+
+    it('omits the header entirely when opted out', async () => {
+        const { keys, sdk } = captureKeys();
+
+        await sdk.api.automation.buyer.prepareConfig({ commission_factor: 500 }, { idempotencyKey: false });
+        await sdk.raw.automation.buyer.prepareConfig({ commission_factor: 500 }, { idempotencyKey: false });
+
+        expect(keys).toEqual([null, null]);
+    });
+
+    it('never sends the header on a GET', async () => {
+        const { keys, sdk } = captureKeys();
+
+        await sdk.raw.automation.bidder.config();
+
+        expect(keys).toEqual([null]);
+    });
+
+    it('rejects an unusable override before the request leaves', async () => {
+        let fetchCalls = 0;
+        const sdk = automationSdk(() => {
+            fetchCalls += 1;
+            return jsonResponse(envelope(PREPARE_DATA));
+        });
+
+        await expect(sdk.api.automation.buyer.prepareConfig({}, { idempotencyKey: '   ' })).rejects.toThrow(/non-empty string/);
+        await expect(sdk.api.automation.buyer.prepareConfig({}, { idempotencyKey: 'x'.repeat(129) })).rejects.toThrow(/at most 128/);
+        expect(fetchCalls).toBe(0);
+    });
+});
+
+describe('transport retryability', () => {
+    it.each(RETRYABILITY_CASES)('$name', async (testCase) => {
+        const sdk = automationSdk(() => errorResponse(testCase.status, testCase.code, testCase.details));
+
+        try {
+            await sdk.api.automation.bidder.status();
+            throw new Error('Expected the request to fail');
+        } catch (error: unknown) {
+            expect(error).toBeInstanceOf(WebdomApiError);
+            expect(error).toMatchObject({
+                status: testCase.status,
+                code: testCase.code,
+                retryable: testCase.retryable
+            });
+        }
+    });
+});
+
+describe('server-prepared transaction adapter', () => {
+    it('maps a transaction_request envelope onto TonConnect messages', () => {
+        const messages = toTonConnectMessages(PREPARE_DATA.transaction_request as any);
+
+        expect(messages).toEqual([
+            {
+                // Forwarded verbatim: the backend emits a plain friendly address string,
+                // not an object, and re-parsing would re-encode its flags.
+                address: TEST_ADDRESS,
+                // Money -> the bare base-unit integer string.
+                amount: '1500000000',
+                payload: 'te6ccgEBAQEAAgAAAA==',
+                // state_init -> stateInit, and null -> undefined.
+                stateInit: undefined
+            }
+        ]);
+    });
+
+    it('carries valid_until onto the prepared transaction', () => {
+        const prepared = toPreparedTransaction('automation_bidder_deploy', PREPARE_DATA.transaction_request as any, {
+            contractAddress: TEST_ADDRESS
+        });
+
+        expect(prepared.validUntil).toBe(1774137600);
+        expect(prepared.messages).toHaveLength(1);
+        expect(prepared.meta?.kind).toBe('automation_bidder_deploy');
+    });
+
+    it('refuses a message whose value is not a TON base-unit integer', () => {
+        expect(() => toTonConnectMessages({
+            valid_until: 1,
+            messages: [{ address: TEST_ADDRESS, amount: { amount: '1.5', amount_decimal: '1.5', decimals: 9, currency: 'TON' }, payload: 'x', state_init: null }]
+        } as any)).toThrow(/base-unit amount/);
+
+        expect(() => toTonConnectMessages({
+            valid_until: 1,
+            messages: [{ address: TEST_ADDRESS, amount: { amount: '1500000000', amount_decimal: '1.5', decimals: 9, currency: 'USDT' }, payload: 'x', state_init: null }]
+        } as any)).toThrow(/can only be TON/);
+    });
+});
 
 describe('api namespaces', () => {
     it('unwraps high-level responses and preserves raw envelopes', async () => {
@@ -503,6 +1108,94 @@ describe('api namespaces', () => {
 
         expect(await sdk.auth.getToken()).toBe('persisted-token');
         expect(authorizationHeader).toBe('Bearer persisted-token');
+    });
+
+    it('asks for no scopes at all when none are requested, byte for byte', async () => {
+        const seenUrls: string[] = [];
+        const sdk = createWebdomSdk({
+            fetch: async (input) => {
+                seenUrls.push(String(input));
+                return jsonResponse(TON_PROOF_CHALLENGE_RESPONSE);
+            }
+        });
+
+        await sdk.auth.getTonProofPayload();
+        await sdk.api.auth.getTonProofPayload();
+        await sdk.raw.auth.getTonProofPayload();
+        await sdk.auth.getTonProofPayload({});
+        await sdk.auth.getTonProofPayload({ scopes: [] });
+
+        // No `?`, no empty `scopes=`: identical to the request every release before scopes made.
+        expect(seenUrls).toEqual(Array.from({ length: 5 }, () => TON_PROOF_PAYLOAD_URL));
+    });
+
+    it('serialises requested scopes as repeated query parameters', async () => {
+        const seenUrls: string[] = [];
+        const sdk = createWebdomSdk({
+            fetch: async (input) => {
+                seenUrls.push(String(input));
+                return jsonResponse(TON_PROOF_CHALLENGE_RESPONSE);
+            }
+        });
+
+        const challenge = await sdk.auth.getTonProofPayload({ scopes: ['read', 'automation'] });
+        await sdk.api.auth.getTonProofPayload({ scopes: ['read', 'automation'] });
+        await sdk.raw.auth.getTonProofPayload({ scopes: ['automation'] });
+
+        expect(seenUrls).toEqual([
+            `${TON_PROOF_PAYLOAD_URL}?scopes=read&scopes=automation`,
+            `${TON_PROOF_PAYLOAD_URL}?scopes=read&scopes=automation`,
+            `${TON_PROOF_PAYLOAD_URL}?scopes=automation`
+        ]);
+        // The resolved list the proof will actually buy, readable before the wallet signs.
+        expect(challenge.requested_scopes).toEqual(['read', 'automation']);
+    });
+
+    it('carries authenticate scopes onto the challenge it fetches', async () => {
+        const seenUrls: string[] = [];
+        const sdk = createWebdomSdk({
+            tokenStorage: createInMemoryTokenStorage(),
+            fetch: async (input, init) => {
+                if (init?.method === 'POST') {
+                    return jsonResponse({
+                        success: true,
+                        meta: { request_id: 'req-token' },
+                        data: { access_token: 'automation-token', expires_at: '2026-03-22T00:00:00Z' }
+                    });
+                }
+
+                seenUrls.push(String(input));
+                return jsonResponse(TON_PROOF_CHALLENGE_RESPONSE);
+            }
+        });
+
+        const token = await sdk.auth.authenticate({
+            privateKey: TEST_PRIVATE_KEY,
+            walletAddress: TEST_ADDRESS,
+            scopes: ['read', 'automation']
+        });
+
+        expect(seenUrls).toEqual([`${TON_PROOF_PAYLOAD_URL}?scopes=read&scopes=automation`]);
+        expect(token.access_token).toBe('automation-token');
+        expect(await sdk.auth.getToken()).toBe('automation-token');
+    });
+
+    it('refuses to silently drop scopes onto a pre-fetched challenge', async () => {
+        let fetchCalls = 0;
+        const sdk = createWebdomSdk({
+            fetch: async () => {
+                fetchCalls += 1;
+                return jsonResponse(TON_PROOF_CHALLENGE_RESPONSE);
+            }
+        });
+
+        await expect(sdk.auth.authenticate({
+            privateKey: TEST_PRIVATE_KEY,
+            walletAddress: TEST_ADDRESS,
+            challenge: { challenge_id: 'challenge-1', payload: 'payload-1' },
+            scopes: ['read', 'automation']
+        })).rejects.toThrow('Pass either `challenge` or `scopes`, not both');
+        expect(fetchCalls).toBe(0);
     });
 
     it('uses bearer auth on optional-auth user lookups only when a token exists', async () => {

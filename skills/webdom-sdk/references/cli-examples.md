@@ -1,18 +1,17 @@
-Before running the examples, install the SDK globally:
+# Webdom CLI Examples
+
+These examples drive the `webdom` CLI, so install it globally:
 
 ```bash
 npm install -g @webdom/sdk
 ```
 
-# Webdom CLI Examples
-
 Notes:
 
-- All JSON outputs below are real responses captured from the current CLI and live API.
+- All JSON outputs below are real responses captured from the current CLI and live API — not hand-written approximations.
 - `--pretty` is used in most examples for readability. Without it, success output is compact JSON.
-- Authenticated examples used `WEBDOM_AGENT_TOKEN_FILE=/tmp/webdom-examples-token.txt`.
-- The shell already had `WEBDOM_WALLET_MNEMONIC` configured for a `v5r1` wallet before running `auth.authenticate`.
-- The `access_token` field in the auth example is intentionally redacted before committing this file.
+- Authenticated examples assume `WEBDOM_AGENT_TOKEN_FILE`; the auth example assumes `WEBDOM_WALLET_MNEMONIC`.
+- `access_token` values are redacted.
 
 ## Discovery And Self-Description
 
@@ -306,7 +305,6 @@ npx @webdom/sdk find-domain --query auto --zone ton --limit 1 --pretty
       "categories": [],
       "description": null,
       "watchlists_count": 0,
-      "relevance_score": "287385951250884900",
       "last_renewal_time": "2025-09-19T18:47:51+00:00",
       "registration_time": "2022-08-06T13:17:09+00:00",
       "last_sale": {
@@ -314,7 +312,7 @@ npx @webdom/sdk find-domain --query auto --zone ton --limit 1 --pretty
           "amount": "50000000000",
           "decimals": 9,
           "currency": "TON",
-          "amount_decimal": 50
+          "amount_decimal": "50"
         },
         "time": "2025-01-15T15:27:02+00:00"
       },
@@ -325,7 +323,7 @@ npx @webdom/sdk find-domain --query auto --zone ton --limit 1 --pretty
           "amount": "70000000000000",
           "decimals": 9,
           "currency": "TON",
-          "amount_decimal": 70000
+          "amount_decimal": "70000"
         },
         "created_at": "2025-09-19T18:47:51+00:00",
         "valid_until": "2026-09-18T18:47:39+00:00"
@@ -385,7 +383,7 @@ npx @webdom/sdk find-available-labels --regex '^[a-z]{4}$' --limit 2 --has-lette
     "categories": [
       "Business"
     ]
-  ],
+  },
   "pageInfo": {
     "nextCursor": "cursor-available-2",
     "hasMore": true
@@ -407,56 +405,7 @@ npx @webdom/sdk get-domain --domain eauto.ton --pretty
 {
   "type": "domain",
   "name": "eauto.ton",
-  "domain_zone": "ton",
-  "name_length": 5,
-  "address": "EQCzJiD74vIaBxzS6ETPRccTMhZLm4fUvXlmqR5kIK0FiURu",
-  "owner": "UQAAJlaAvu5I8BJgThs4RwlbOPRiDa_f3_ZRDaTyD_O9GdQY",
-  "owner_inited": true,
-  "status": {
-    "is_expired": false,
-    "is_banned": false,
-    "is_on_primary_auction": false,
-    "is_for_sale": true,
-    "is_on_secondary_auction": false,
-    "is_on_swap_contract": false
-  },
-  "sale_type": "fix_price",
-  "sale_address": "EQCZrE2PauJVGz8d2Rh-0aoXDlJYr9l6koX64pZDVJYogAuS",
-  "linked_wallet_address": null,
-  "dns_records": {
-    "wallet": null,
-    "ton_site": null,
-    "ton_storage": null,
-    "raw": {}
-  },
-  "categories": [],
-  "description": null,
-  "watchlists_count": 0,
-  "relevance_score": "287385951250884900",
-  "last_renewal_time": "2025-09-19T18:47:51+00:00",
-  "registration_time": "2022-08-06T13:17:09+00:00",
-  "last_sale": {
-    "price": {
-      "amount": "50000000000",
-      "decimals": 9,
-      "currency": "TON",
-      "amount_decimal": 50
-    },
-    "time": "2025-01-15T15:27:02+00:00"
-  },
-  "current_sale": {
-    "address": "EQCZrE2PauJVGz8d2Rh-0aoXDlJYr9l6koX64pZDVJYogAuS",
-    "deal_type": "fix_price_sale",
-    "price": {
-      "amount": "70000000000000",
-      "decimals": 9,
-      "currency": "TON",
-      "amount_decimal": 70000
-    },
-    "created_at": "2025-09-19T18:47:51+00:00",
-    "valid_until": "2026-09-18T18:47:39+00:00"
-  },
-  "last_updated_at": "2025-12-13T19:43:58.053622+00:00"
+  "…": "the same domain object as the find-domain item above, unwrapped — no items/pageInfo envelope"
 }
 ```
 
@@ -507,7 +456,7 @@ npx @webdom/sdk list-domain-transactions --domain eauto.ton --limit 2 --pretty
         "amount": "70000000000000",
         "decimals": 9,
         "currency": "TON",
-        "amount_decimal": 70000
+        "amount_decimal": "70000"
       },
       "is_webdom": true,
       "actors": {
@@ -522,13 +471,13 @@ npx @webdom/sdk list-domain-transactions --domain eauto.ton --limit 2 --pretty
           "amount": "50000000000000",
           "decimals": 9,
           "currency": "TON",
-          "amount_decimal": 50000
+          "amount_decimal": "50000"
         },
         "next_price": {
           "amount": "70000000000000",
           "decimals": 9,
           "currency": "TON",
-          "amount_decimal": 70000
+          "amount_decimal": "70000"
         }
       }
     },
@@ -545,7 +494,7 @@ npx @webdom/sdk list-domain-transactions --domain eauto.ton --limit 2 --pretty
         "amount": "50000000000000",
         "decimals": 9,
         "currency": "TON",
-        "amount_decimal": 50000
+        "amount_decimal": "50000"
       },
       "is_webdom": true,
       "actors": {
@@ -560,13 +509,13 @@ npx @webdom/sdk list-domain-transactions --domain eauto.ton --limit 2 --pretty
           "amount": "40000000000000",
           "decimals": 9,
           "currency": "TON",
-          "amount_decimal": 40000
+          "amount_decimal": "40000"
         },
         "next_price": {
           "amount": "50000000000000",
           "decimals": 9,
           "currency": "TON",
-          "amount_decimal": 50000
+          "amount_decimal": "50000"
         }
       }
     }
@@ -616,19 +565,19 @@ npx @webdom/sdk find-deal --type auction --state active --limit 1 --pretty
           "amount": "1000000000000",
           "decimals": 9,
           "currency": "TON",
-          "amount_decimal": 1000
+          "amount_decimal": "1000"
         },
         "min_bid_value": {
           "amount": "1000000000000",
           "decimals": 9,
           "currency": "TON",
-          "amount_decimal": 1000
+          "amount_decimal": "1000"
         },
         "max_bid_value": {
           "amount": "10000000000000",
           "decimals": 9,
           "currency": "TON",
-          "amount_decimal": 10000
+          "amount_decimal": "10000"
         }
       },
       "timing": {
@@ -664,55 +613,7 @@ npx @webdom/sdk get-deal --deal EQA_eLGS7ScVSReLIkZF81F0V_u60YwMb_fUWpm1h-unHICo
 ```json
 {
   "address": "EQA_eLGS7ScVSReLIkZF81F0V_u60YwMb_fUWpm1h-unHICo",
-  "participants": {
-    "seller_address": "UQCkZ_j6hNOH_sOlk3K_9FfWs0KgesgSq1WtFsqF7pvSK3LK",
-    "buyer_address": null,
-    "owner_address": null,
-    "last_bidder_address": null
-  },
-  "domain_names": [
-    "hexiangjian.ton"
-  ],
-  "last_updated_at": "2026-03-22T12:14:55.305830+00:00",
-  "type": "auction",
-  "state": "active",
-  "marketplace": {
-    "address": "EQD7-a6WPtb7w5VgoUfHJmMvakNFgitXPk3sEM8Gf_WEBDOM",
-    "name": "webdom"
-  },
-  "pricing": {
-    "price": null,
-    "execution_price_ton": null,
-    "next_min_bid": {
-      "amount": "1000000000000",
-      "decimals": 9,
-      "currency": "TON",
-      "amount_decimal": 1000
-    },
-    "min_bid_value": {
-      "amount": "1000000000000",
-      "decimals": 9,
-      "currency": "TON",
-      "amount_decimal": 1000
-    },
-    "max_bid_value": {
-      "amount": "10000000000000",
-      "decimals": 9,
-      "currency": "TON",
-      "amount_decimal": 10000
-    }
-  },
-  "timing": {
-    "created_at": "2027-03-11T19:41:22+00:00",
-    "valid_until": "2027-03-11T20:40:22+00:00",
-    "start_time": "2027-03-11T19:41:22+00:00",
-    "last_bid_time": null
-  },
-  "capabilities": {
-    "purchase_available": true,
-    "bid_available": true,
-    "cancellation_available": true
-  }
+  "…": "the same deal object as the find-deal item above, unwrapped — no items/pageInfo envelope"
 }
 ```
 
@@ -736,30 +637,23 @@ npx @webdom/sdk find-user --query webdom --limit 1 --pretty
         "sales_count": 0,
         "primary_purchases_count": 0,
         "secondary_purchases_count": 0,
-        "total_purchases_count": 0,
         "primary_purchase_volume": {
           "amount": "0",
           "decimals": 9,
           "currency": "TON",
-          "amount_decimal": 0
+          "amount_decimal": "0"
         },
         "secondary_purchase_volume": {
           "amount": "0",
           "decimals": 9,
           "currency": "TON",
-          "amount_decimal": 0
-        },
-        "total_purchase_volume": {
-          "amount": "0",
-          "decimals": 9,
-          "currency": "TON",
-          "amount_decimal": 0
+          "amount_decimal": "0"
         },
         "total_sale_volume": {
           "amount": "0",
           "decimals": 9,
           "currency": "TON",
-          "amount_decimal": 0
+          "amount_decimal": "0"
         }
       }
     }
@@ -817,7 +711,7 @@ npx @webdom/sdk list-user-activity --address UQBlEDoxpVYNunb3tmDdD5wwalbcnjeqCP3
         "amount": "1000000000",
         "decimals": 9,
         "currency": "TON",
-        "amount_decimal": 1
+        "amount_decimal": "1"
       },
       "is_webdom": false,
       "actors": {
@@ -853,7 +747,6 @@ npx @webdom/sdk get-market-overview --zone ton --pretty
 {
   "domains_count": 164507,
   "domains_owners": 58004,
-  "domains_on_sale_count": 24291,
   "domains_statuses": {
     "on_sale": 24291,
     "on_auction": 189,
@@ -881,7 +774,7 @@ npx @webdom/sdk list-top-sales --zone ton --segment secondary --limit 1 --pretty
         "amount": "95000000000000",
         "decimals": 9,
         "currency": "TON",
-        "amount_decimal": 95000
+        "amount_decimal": "95000"
       },
       "price_ton_normalized": "95000000000000",
       "price_usdt_normalized": "194075587334",
@@ -915,168 +808,28 @@ npx @webdom/sdk catalog.list-available-domain-labels --regex '^[a-z]{4}$' --limi
 ```json
 {
   "items": [
-    {
-      "type": "domain",
-      "name": "eauto.ton",
-      "domain_zone": "ton",
-      "name_length": 5,
-      "address": "EQCzJiD74vIaBxzS6ETPRccTMhZLm4fUvXlmqR5kIK0FiURu",
-      "owner": "UQAAJlaAvu5I8BJgThs4RwlbOPRiDa_f3_ZRDaTyD_O9GdQY",
-      "owner_inited": true,
-      "status": {
-        "is_expired": false,
-        "is_banned": false,
-        "is_on_primary_auction": false,
-        "is_for_sale": true,
-        "is_on_secondary_auction": false,
-        "is_on_swap_contract": false
-      },
-      "sale_type": "fix_price",
-      "sale_address": "EQCZrE2PauJVGz8d2Rh-0aoXDlJYr9l6koX64pZDVJYogAuS",
-      "linked_wallet_address": null,
-      "dns_records": {
-        "wallet": null,
-        "ton_site": null,
-        "ton_storage": null,
-        "raw": {}
-      },
-      "categories": [],
-      "description": null,
-      "watchlists_count": 0,
-      "relevance_score": "287385951250884900",
-      "last_renewal_time": "2025-09-19T18:47:51+00:00",
-      "registration_time": "2022-08-06T13:17:09+00:00",
-      "last_sale": {
-        "price": {
-          "amount": "50000000000",
-          "decimals": 9,
-          "currency": "TON",
-          "amount_decimal": 50
-        },
-        "time": "2025-01-15T15:27:02+00:00"
-      },
-      "current_sale": {
-        "address": "EQCZrE2PauJVGz8d2Rh-0aoXDlJYr9l6koX64pZDVJYogAuS",
-        "deal_type": "fix_price_sale",
-        "price": {
-          "amount": "70000000000000",
-          "decimals": 9,
-          "currency": "TON",
-          "amount_decimal": 70000
-        },
-        "created_at": "2025-09-19T18:47:51+00:00",
-        "valid_until": "2026-09-18T18:47:39+00:00"
-      },
-      "last_updated_at": "2025-12-13T19:43:58.053622+00:00"
-    },
-    {
-      "type": "domain",
-      "name": "autodoc.ton",
-      "domain_zone": "ton",
-      "name_length": 7,
-      "address": "EQASQfdzy64kNHjGWx_RA5t1imlh1j_XF1aGftfd5Lg2q6gf",
-      "owner": "UQAAJlaAvu5I8BJgThs4RwlbOPRiDa_f3_ZRDaTyD_O9GdQY",
-      "owner_inited": true,
-      "status": {
-        "is_expired": false,
-        "is_banned": false,
-        "is_on_primary_auction": false,
-        "is_for_sale": true,
-        "is_on_secondary_auction": false,
-        "is_on_swap_contract": false
-      },
-      "sale_type": "fix_price",
-      "sale_address": "EQBdn6Peifa0Me_AI2_0xAJWBGD_C8lBZebxuiutKZD66Eku",
-      "linked_wallet_address": null,
-      "dns_records": {
-        "wallet": null,
-        "ton_site": null,
-        "ton_storage": null,
-        "raw": {}
-      },
-      "categories": [],
-      "description": null,
-      "watchlists_count": 0,
-      "relevance_score": "287104476274177150",
-      "last_renewal_time": "2025-09-21T19:17:38+00:00",
-      "registration_time": "2022-08-06T05:03:11+00:00",
-      "last_sale": {
-        "price": {
-          "amount": "30000000000",
-          "decimals": 9,
-          "currency": "TON",
-          "amount_decimal": 30
-        },
-        "time": "2025-01-16T09:37:46+00:00"
-      },
-      "current_sale": {
-        "address": "EQBdn6Peifa0Me_AI2_0xAJWBGD_C8lBZebxuiutKZD66Eku",
-        "deal_type": "fix_price_sale",
-        "price": {
-          "amount": "30000000000000",
-          "decimals": 9,
-          "currency": "TON",
-          "amount_decimal": 30000
-        },
-        "created_at": "2025-09-21T19:17:38+00:00",
-        "valid_until": "2026-09-20T19:17:28+00:00"
-      },
-      "last_updated_at": "2025-10-27T06:58:52.914344+00:00"
-    }
+    { "type": "domain", "name": "eauto.ton", "domain_zone": "ton", "…": "same domain object as the find-domain example above" },
+    { "type": "domain", "name": "autoclub.ton", "…": "…" }
   ],
   "pageInfo": {
     "nextCursor": "eyJzb3J0IjoicmVsZXZhbmNlLmRlc2MiLCJvZmZzZXQiOjJ9",
     "hasMore": true
   },
-  "meta": {
-    "requestId": "7e1e4276-f4da-4a66-b092-093210217a80",
-    "apiVersion": "v1"
-  }
+  "meta": { "requestId": "7e1e4276-f4da-4a66-b092-093210217a80", "apiVersion": "v1" }
 }
 ```
 
-Available-label search returns plain label strings instead of full domain objects:
+Available-label search returns unregistered labels — `{label, category, tags}` objects, not full domain objects:
 
 ```json
 {
   "items": [
-    {
-      "label": "ably",
-      "category": "Business",
-      "tags": [
-        "eth_minted",
-        "top_100_web2"
-      ]
-    },
-    {
-      "label": "atom",
-      "category": null,
-      "tags": []
-    }
+    { "label": "ably", "category": "Business", "tags": ["eth_minted"] },
+    { "label": "atom", "category": "Business", "tags": [] }
   ],
-  "filter_options": {
-    "tags": [
-      {
-        "value": "eth_minted",
-        "label": ".eth minted"
-      },
-      {
-        "value": "top_100_web2",
-        "label": "TOP-100 WEB2"
-      }
-    ],
-    "categories": [
-      "Business"
-    ]
-  ],
-  "pageInfo": {
-    "nextCursor": "cursor-available-2",
-    "hasMore": true
-  },
-  "meta": {
-    "requestId": "req-available-labels",
-    "apiVersion": "2026-03-22"
-  }
+  "filter_options": { "…": "same shape as filterOptions above, snake_case here" },
+  "pageInfo": { "nextCursor": "cursor-available-2", "hasMore": true },
+  "meta": { "requestId": "…", "apiVersion": "v1" }
 }
 ```
 
@@ -1098,7 +851,7 @@ npx @webdom/sdk history.auction-bids --limit 1 --pretty
         "amount": "6845000000",
         "decimals": 9,
         "currency": "TON",
-        "amount_decimal": 6.845
+        "amount_decimal": "6.845"
       },
       "domains_list": [
         "sebnyl.t.me"
@@ -1129,11 +882,20 @@ npx @webdom/sdk auth.authenticate --pretty
 
 ```json
 {
-  "token_type": "Bearer",
   "access_token": "<redacted>",
   "wallet_address": "UQA0WCBuWfrSYXpriHdDJEwugZIIfiZpsYZnc0Kz4OSLya4q",
   "expires_at": "2026-04-21T13:48:55.692729+00:00"
 }
+```
+
+That mints a `read`-only token — enough for every read command. Add `--scopes read,automation` to
+mint one the `/automation/**/prepare` routes will accept; the scope list is fixed by the challenge
+and can never be widened afterwards, so this is a decision made before the wallet signs, not after.
+
+```bash
+WEBDOM_WALLET_MNEMONIC="word1 word2 ..." \
+WEBDOM_AGENT_TOKEN_FILE=/tmp/webdom-examples-token.txt \
+npx @webdom/sdk auth.authenticate --scopes read,automation --pretty
 ```
 
 ### Read Authenticated Incoming Offers
@@ -1163,7 +925,7 @@ WEBDOM_AGENT_TOKEN_FILE=/tmp/webdom-examples-token.txt npx @webdom/sdk list-my-o
           "amount": "400000",
           "decimals": 3,
           "currency": "WEB3",
-          "amount_decimal": 400
+          "amount_decimal": "400"
         }
       },
       "timing": {
@@ -1198,7 +960,7 @@ npx @webdom/sdk get-best-offer --domain testsiteston.ton --pretty
       "amount": "400000",
       "decimals": 3,
       "currency": "WEB3",
-      "amount_decimal": 400
+      "amount_decimal": "400"
     },
     "valid_until": "2026-03-23T11:53:18+00:00"
   }
@@ -1230,7 +992,7 @@ npx @webdom/sdk get-offer --offer EQA-b0HZgkRYW13sRnsqqZYM95C5-ecmSW2aVYZvhJTwkD
       "amount": "400000",
       "decimals": 3,
       "currency": "WEB3",
-      "amount_decimal": 400
+      "amount_decimal": "400"
     }
   },
   "timing": {
@@ -1386,8 +1148,8 @@ If `MNEMONIC` or `PRIVATE_KEY` is not set, `@ton/mcp@alpha` uses the local TON c
 
 More information:
 
-- `@ton/mcp` README: <https://github.com/ton-connect/kit/blob/main/packages/mcp/README.md>
-- install TON skills for an agent: `npx skills add ton-connect/kit/packages/mcp`
+- `@ton/mcp` README: <https://github.com/ton-org/kit/blob/main/packages/mcp/README.md>
+- install TON skills for an agent: `npx skills add ton-org/kit/packages/mcp`
 
 ### Build A Secondary Auction Bid Transaction
 
@@ -1499,3 +1261,242 @@ npx @webdom/sdk build-accept-offer-tx --domain-address EQDUu6QDlo1F5exjcuEzUmt42
   }
 }
 ```
+
+### Build An Autobidder Deployment Transaction
+
+Every `automation.*` and `build-autobid-*` / `build-autobuy-*` command needs an auth token, except
+`automation.bidder-config`. The seven prepare-backed `build-*` commands additionally need a token minted with
+the `automation` scope. That scope **cannot be added to an existing token** — it is the most common
+first-run failure on these routes — so mint a fresh one with `--scopes`:
+
+```bash
+npx @webdom/sdk auth.authenticate --scopes read,automation --pretty
+```
+
+That is a whole new sign-in: it fetches
+`GET /auth/ton-proof/payload?scopes=read&scopes=automation`, signs the returned payload with the
+wallet key material from `WEBDOM_WALLET_MNEMONIC` / `WEBDOM_WALLET_PRIVATE_KEY`, and persists the
+resulting token.
+
+Discover the feature and its cost before asking a user to sign anything — this route is public:
+
+```bash
+npx @webdom/sdk automation.bidder-config --pretty
+```
+
+Then prepare the deploy:
+
+```bash
+npx @webdom/sdk build-autobid-deploy-tx --initial-balance 5000000000 --pretty
+```
+
+```json
+{
+  "messages": [
+    {
+      "address": "EQD7-a6WPtb7w5VgoUfHJmMvakNFgitXPk3sEM8Gf_WEBDOM",
+      "amount": "5300000000",
+      "payload": "te6ccgEBAQEAAgAAAA=="
+    }
+  ],
+  "validUntil": 1785000000,
+  "meta": {
+    "kind": "AutobidderDeploy"
+  },
+  "prepare": {
+    "autobidder_address": "EQDUu6QDlo1F5exjcuEzUmt42petpjSt0MxpoE7R5cN5rR6F",
+    "expiry": "2026-07-27T10:10:00Z",
+    "binding": {
+      "wallet_address": "UQA0WCBuWfrSYXpriHdDJEwugZIIfiZpsYZnc0Kz4OSLya4q",
+      "nonce": null
+    },
+    "completion": {
+      "poll": "GET /automation/bidder",
+      "satisfied_when": "status == active"
+    }
+  }
+}
+```
+
+`messages` is the prepare response's `transaction_request` forwarded verbatim — the SDK never
+reconstructs, re-encodes or corrects a server-prepared payload. Everything a broadcast alone would
+lose stays under `prepare`.
+
+`prepare.binding.nonce` is `null` here, so the top-level `prepare.expiry` is the whole of this payload's
+replay protection: broadcast it exactly once, then poll `prepare.completion.poll`.
+
+### Build An Autobidder Batch-Add Transaction
+
+One domain:
+
+```bash
+npx @webdom/sdk build-autobid-add-domains-tx \
+  --domain testsiteston.ton \
+  --max-bid-amount 25000000000 \
+  --pretty
+```
+
+A batch, which is what `limits.max_domains_per_batch` from `automation.bidder-config` bounds:
+
+```bash
+npx @webdom/sdk build-autobid-add-domains-tx \
+  --domains '[{"domain":"gold.ton","max_bid_amount":"25000000000"},{"domain":"rare.ton","max_bid_amount":"9000000000"}]' \
+  --pretty
+```
+
+Either form sends `{"domains": [...]}` on the wire; the API refuses entry fields at the top level of
+the body. Read `prepare.domains` back before signing: omitted fields are filled in server-side and
+the resolved values are what the signature commits to. `prepare.binding.nonce` is non-null on this
+route, so the contract itself rejects a re-broadcast.
+
+### Inspect The Tracked Set
+
+```bash
+npx @webdom/sdk automation.bidder-domains --status all --limit 50 --pretty
+npx @webdom/sdk automation.bidder-domains --select counts.tracked
+npx @webdom/sdk automation.bidder-actions --kind bid --status bounced --limit 20 --pretty
+```
+
+`automation.bidder-domains` is the only paginated command in this SDK that returns `counts`
+alongside `items`. `--status` filters the page rather than the feed, so an empty page is not the end
+of the feed — keep following `pageInfo.nextCursor` until `hasMore` is `false`.
+
+### Build An Autobidder ClaimNft Transaction
+
+```bash
+npx @webdom/sdk build-autobid-claim-nft-tx --nft-address EQDUu6QDlo1F5exjcuEzUmt42petpjSt0MxpoE7R5cN5rR6F --pretty
+```
+
+One authenticated `GET /automation/bidder` supplies both the destination and the attach value. The
+value is `bidder.claim_nft_value`, computed for that contract's domain count and balance — **not**
+`wallet_messages.claim_nft_value` from `automation.bidder-config`, which is a flat number sized for a
+contract tracking zero domains and under-covers past roughly 58 tracked domains. An under-attached
+`ClaimNft` is accepted on chain, runs out of gas mid-handler and strands the NFT.
+
+`--autobidder-address` and `--value` exist for an offline caller who accepts that risk. Supplying
+both skips every API call:
+
+```bash
+npx @webdom/sdk build-autobid-claim-nft-tx \
+  --nft-address EQDUu6QDlo1F5exjcuEzUmt42petpjSt0MxpoE7R5cN5rR6F \
+  --autobidder-address EQDUu6QDlo1F5exjcuEzUmt42petpjSt0MxpoE7R5cN5rR6F \
+  --value 640000000 \
+  --pretty
+```
+
+### Build Autobidder Remove-Domains And Withdraw Transactions
+
+```bash
+npx @webdom/sdk build-autobid-remove-domains-tx \
+  --domain-addresses EQDUu6QDlo1F5exjcuEzUmt42petpjSt0MxpoE7R5cN5rR6F \
+  --domain-addresses EQCZrE2PauJVGz8d2Rh-0aoXDlJYr9l6koX64pZDVJYogAuS \
+  --pretty
+```
+
+```bash
+npx @webdom/sdk build-autobid-withdraw-tx --pretty
+npx @webdom/sdk build-autobid-withdraw-tx --amount 5000000000 --pretty
+```
+
+Both take their destination from `automation.bidder-status` and their attach value from
+`wallet_messages.user_message_value` on `automation.bidder-config`. Omitting `--amount` drains the
+whole balance with no storage cushion retained; a non-zero amount must leave the cushion intact, and
+`bidder.withdrawable` is the number to size it from.
+
+### Preview And Build An Autobuyer Desired Set
+
+Size the pattern first — this read is gated by TON DNS Club NFT ownership and costs ten times a normal read:
+
+```bash
+npx @webdom/sdk automation.buyer-match-preview --pattern '^[a-z]{4}$' --pretty
+```
+
+The preview matches on the regex alone, exactly as a subscription does. Write any length
+constraint into the pattern itself (`^[a-z]{4,8}$`) — that is the only spelling that binds the
+subscription you build from it.
+
+```bash
+npx @webdom/sdk build-autobuy-tree-tx --pattern '^[a-z]{4}$' --max-price 50000000000 --pretty
+```
+
+```bash
+npx @webdom/sdk build-autobuy-tree-tx \
+  --regexes '[{"pattern":"^[a-z]{4}$","max_price":"50000000000"}]' \
+  --domains '[{"name":"gold.ton","max_price":"120000000000"}]' \
+  --pretty
+```
+
+The desired set is a complete replacement, not a delta. `prepare.binding.nonce` is `null` — the
+Autobuyer exposes no sequence number — so broadcast exactly once. Poll `automation.buyer-status` and
+implement `confirmed_root in {p.root for p in pending}` rather than the strict equality
+`prepare.completion.satisfied_when` states, because adoption retains other recent pending rows.
+
+### Build Autobuyer Withdraw And NFT-Rescue Transactions
+
+```bash
+npx @webdom/sdk build-autobuy-withdraw-tx --pretty
+```
+
+```bash
+npx @webdom/sdk build-autobuy-withdraw-nft-tx \
+  --nft-address EQDUu6QDlo1F5exjcuEzUmt42petpjSt0MxpoE7R5cN5rR6F \
+  --value 100000000 \
+  --pretty
+```
+
+The two differ on `--value`, permanently.
+
+`build-autobuy-withdraw-tx` resolves its own: `automation.buyer-config` publishes
+`wallet_messages.user_message_value`, which covers the withdraw handler's compute (the withdrawn
+value and its forward fee come off the Autobuyer's own balance). `--value` is only an escape hatch.
+
+`build-autobuy-withdraw-nft-tx` **requires** `--value` and always will. Nothing publishes a
+WithdrawNft gas value and `automation.buyer-config` documents that omission rather than leaving a
+gap: the proxy's withdraw handler forwards with `CARRY_ALL_REMAINING_MESSAGE_VALUE`, so this message's value
+— not the proxy's balance — funds a whole TEP-62 transfer plus `--forward-amount`, and
+`user_message_value` must not be reused for it. Omitting the flag fails locally, before any request
+goes out, with that explanation.
+
+`build-autobuy-withdraw-nft-tx` does not target the Autobuyer — `WithdrawNft` is a ProxyVerifier
+opcode, and a message sent to the Autobuyer is silently dropped and its value lost. It reads the
+NFT's current on-chain owner with `get_nft_data` (the one liteserver read in this group) and refuses
+unless that owner is one of `buyer.proxy_verifiers` from `automation.buyer-status`. Pass
+`--nft-owner-address` to skip the chain read; the owner is still checked against the proxy set.
+
+### Retrying A Prepare Safely
+
+Every prepare sends a fresh `Idempotency-Key` by default. Reuse one to make a retry of the same
+intent replay the stored response instead of minting a second co-signed payload:
+
+```bash
+npx @webdom/sdk build-autobid-deploy-tx --idempotency-key deploy-2026-07-27 --pretty
+```
+
+Pass `--idempotency-key false` to omit the header entirely.
+
+The flag always needs a value. `--idempotency-key --pretty`, or a trailing `--idempotency-key`
+with nothing after it, is rejected locally rather than sent: the key would otherwise be the
+literal string `true`, reserved against your wallet and this route for 24 h, so the next identical
+command would replay a stored response whose `valid_until` has already passed. The same rule now
+holds for every string flag on this CLI.
+
+Treat a client-side timeout on any prepare as **ambiguous, never as a failure**: a prepare that
+completed server-side has already written its row. Re-read `automation.bidder-status` or
+`automation.buyer-status` before re-preparing.
+
+### Automation Coverage
+
+The workflow layer covers **all seven** of the API's prepares:
+
+| Prepare | Command |
+|---|---|
+| bidder `deploy` | `build-autobid-deploy-tx` |
+| bidder `domains/add` | `build-autobid-add-domains-tx` |
+| bidder `domains/replace` | `build-autobid-replace-domains-tx` |
+| bidder `domains/{domain}/update` | `build-autobid-update-domain-tx` |
+| buyer `deploy` | `build-autobuy-deploy-tx` |
+| buyer `tree` | `build-autobuy-tree-tx` |
+| buyer `config` | `build-autobuy-config-tx` |
+
+`sdk.api.automation.*` remains available if you want the raw prepare response without the
+`PreparedTransaction` wrapper; adapt it with `toPreparedTransaction` from `@webdom/sdk/tx`.

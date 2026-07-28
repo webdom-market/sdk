@@ -6,6 +6,7 @@ import type { TonClient4 } from '@ton/ton';
 import { Buffer } from 'buffer';
 
 import { DEFAULT_WEBDOM_API_BASE_URL, getTonClient, getTonProofDomainFromApiBaseUrl } from '../config';
+import type { AgentApiScope } from '../api/raw/auth';
 import type { TonProofChallenge, TonProofDomain, TonProofProof, TonProofTokenExchangeRequest } from '../generated/agent-api';
 
 const TON_PROOF_PREFIX = 'ton-proof-item-v2/';
@@ -58,6 +59,14 @@ export type TonProofTokenExchangeBuildInput = TonProofWalletInput &
 export type TonProofAuthenticateInput = TonProofWalletInput &
     TonProofWalletSelector & {
         challenge?: Pick<TonProofChallenge, 'challenge_id' | 'payload'>;
+        /**
+         * Capabilities the minted token will carry, requested when `authenticate` fetches
+         * the challenge itself. `['read', 'automation']` is what the seven
+         * `/automation/**\/prepare` routes need; omit it for exactly today's `["read"]`
+         * token. Mutually exclusive with `challenge`, whose scope set was already frozen
+         * when it was issued.
+         */
+        scopes?: AgentApiScope[];
         domain?: string | TonProofDomain;
         timestamp?: number;
         expires_in_seconds?: number | null;

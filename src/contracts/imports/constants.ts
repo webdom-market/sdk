@@ -46,7 +46,26 @@ export const OpCodes = {
     BUY_SUBSCRIPTION: 0xd5518b6b,
     MOVE_UP_SALE: 0xa49fac67,
 
-    STOP_TELEITEM_AUCTION: 0x371638ae
+    STOP_TELEITEM_AUCTION: 0x371638ae,
+
+    /**
+     * Autobidder / Autobuyer contracts -- the five UNSIGNED,
+     * sender-authenticated user internals this SDK builds locally. Everything else on
+     * those contracts is backend co-signed and arrives as an opaque BOC from a
+     * `POST /automation/**\/prepare` route; see `src/contracts/autobidders` and
+     * `src/contracts/autobuyers`.
+     *
+     * Mirrors the backend's auto-bid and auto-buy gas constants.
+     */
+    AUTOBIDDER_BATCH_REMOVE_DOMAINS: 0xabd00004,
+    AUTOBIDDER_WITHDRAW: 0xabd00005,
+    AUTOBIDDER_CLAIM_NFT: 0xabd00006,
+    AUTOBUYER_WITHDRAW_INTERNAL: 0xab000004,
+    /**
+     * ProxyVerifier opcode, not the Autobuyer's -- sending it to the Autobuyer is a
+     * no-op that burns the attached value.
+     */
+    PROXY_WITHDRAW_NFT: 0x91000002
 } as const;
 
 export const Tons = {
@@ -120,6 +139,15 @@ export function getCurrencyToVault() {
         WEB3: Addresses.WEB3_VAULT
     };
 }
+
+/**
+ * Bounds the automation contracts enforce on the messages this SDK builds.
+ * Mirrors the backend's auto-bid constant of the same name.
+ */
+export const AutomationLimits = {
+    /** Per-message ceiling on `BatchRemoveDomains` keys (the contract's loop bound). */
+    MAX_DOMAIN_BATCH: 64
+} as const;
 
 export const WORKCHAIN = 0;
 export const ONE_TON = 1000000000n;
