@@ -157,9 +157,18 @@ export function createAgentApi(raw: RawAgentApi) {
                  * no token, no scope -- so an agent can discover the feature and its cost
                  * before asking its user to sign.
                  *
-                 * `fees.fee_per_domain` here is the LIST price. The caller's own price is
-                 * `fee.fee_per_domain` on `status()`, which is `0` for a TON DNS Club NFT
-                 * holder, and
+                 * `fees.fee_per_domain` here is the LIST price -- this route is public
+                 * precisely because there is no caller to price against. The caller's own
+                 * price is `fee.fee_per_domain` on `status()`: a sliding scale, not a cliff.
+                 * Each TON DNS Club NFT the wallet holds takes `1 / fees.free_club_nft_count`
+                 * off the list price, so the price falls to `0` at `free_club_nft_count` NFTs
+                 * and a partial holder pays a real amount strictly between the two. `status()`
+                 * also returns `fee.full_fee_per_domain` and `fee.club_nft_count`, so an agent
+                 * can explain the price it quotes ("6.25 of 10 TON, 3 of 8 club NFTs") without
+                 * a second call here. Derive any percentage from the two amounts rather than
+                 * from `club_nft_count` x the step: the amounts are what the co-signed payload
+                 * will actually charge, so a derived percentage cannot contradict them.
+                 *
                  * `wallet_messages.claim_nft_value` here under-covers a contract tracking
                  * more than roughly 58 domains -- prefer `bidder.claim_nft_value` from
                  * `status()` whenever a token is available.

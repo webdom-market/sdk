@@ -2222,7 +2222,17 @@ describe('cli', () => {
                             // Exact for this contract, and well above the flat config constant below.
                             claim_nft_value: { amount: '640000000', decimals: 9, currency: 'TON', amount_decimal: '0.64' }
                         },
-                        fee: { fee_per_domain: { amount: '0', decimals: 9, currency: 'TON', amount_decimal: '0' } },
+                        // A partial club holder -- 3 of 8 NFTs takes 3/8 off the 10 TON list price,
+                        // so this wallet pays 6.25 TON per newly tracked domain. Deliberately not
+                        // 0: the old fixture's free card could not distinguish "the claim path
+                        // ignores the fee block" from "the fee happened to be zero anyway".
+                        fee: {
+                            fee_per_domain: { amount: '6250000000', decimals: 9, currency: 'TON', amount_decimal: '6.25' },
+                            full_fee_per_domain: { amount: '10000000000', decimals: 9, currency: 'TON', amount_decimal: '10' },
+                            free_club_nft_count: 8,
+                            club_nft_count: 3,
+                            allowlisted: false
+                        },
                         funding: null
                     }
                 });
@@ -2514,6 +2524,65 @@ describe('cli', () => {
             status: 401,
             retryable: false
         });
+    });
+
+    it('surfaces a partial club holder fee card from automation.bidder-status without a second config call', async () => {
+        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'webdom-sdk-'));
+        const tokenFile = path.join(tempDir, 'token.txt');
+        trackTempPath(tempDir);
+        await fs.writeFile(tokenFile, 'automation-token', 'utf8');
+
+        const seenUrls: string[] = [];
+        globalThis.fetch = async (input) => {
+            seenUrls.push(String(input));
+            return jsonResponse({
+                success: true,
+                meta: { request_id: 'req-bidder-status' },
+                data: {
+                    enabled: true,
+                    bidder: {
+                        address: TEST_ADDRESS,
+                        domains_count: 4,
+                        claim_nft_value: { amount: '140000000', decimals: 9, currency: 'TON', amount_decimal: '0.14' }
+                    },
+                    // 3 of 8 club NFTs: 6.25 TON against a 10 TON list price. A price the pre-scale
+                    // cliff could never emit, and the case an agent quoting "you pay X of Y" has to
+                    // handle -- both amounts ride on this one authenticated response.
+                    fee: {
+                        fee_per_domain: { amount: '6250000000', decimals: 9, currency: 'TON', amount_decimal: '6.25' },
+                        full_fee_per_domain: { amount: '10000000000', decimals: 9, currency: 'TON', amount_decimal: '10' },
+                        free_club_nft_count: 8,
+                        club_nft_count: 3,
+                        allowlisted: false
+                    },
+                    funding: null
+                }
+            });
+        };
+
+        const stdout: string[] = [];
+        const stderr: string[] = [];
+        const exitCode = await runCli(['automation.bidder-status', '--token-file', tokenFile], {
+            stdout: (value) => stdout.push(value),
+            stderr: (value) => stderr.push(value)
+        });
+
+        expect(exitCode).toBe(0);
+        expect(stderr).toEqual([]);
+        // One request. `full_fee_per_domain` exists on this card precisely so explaining the
+        // discount never costs a second, unauthenticated hop to /automation/bidder/config.
+        expect(seenUrls).toEqual(['https://api.webdom.market/api/agent/v1/automation/bidder']);
+
+        const output = JSON.parse(stdout.join(''));
+        expect(output.fee.fee_per_domain.amount).toBe('6250000000');
+        expect(output.fee.full_fee_per_domain.amount).toBe('10000000000');
+        expect(output.fee.club_nft_count).toBe(3);
+        expect(output.fee.allowlisted).toBe(false);
+        // The percentage is derived from the amounts, never carried on the wire -- there is no
+        // `discount_bp` to disagree with the price sitting next to it.
+        const paid = Number(output.fee.fee_per_domain.amount);
+        const list = Number(output.fee.full_fee_per_domain.amount);
+        expect((1 - paid / list) * 100).toBeCloseTo(output.fee.club_nft_count * (100 / output.fee.free_club_nft_count));
     });
 
     it('keeps automation.bidder-config public so an agent can discover the feature before minting a token', async () => {

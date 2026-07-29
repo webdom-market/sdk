@@ -537,9 +537,16 @@ To rewrite the *whole* tracked set at once use `build-autobid-replace-domains-tx
 current set with `automation.bidder-domains --status all` and echo it back in full, or pass
 `--domains '[]'` deliberately to clear the contract.
 
-Tracking costs `fees.fee_per_domain` per newly tracked domain, charged on add and replace, and is
-`0` for a wallet holding `fees.free_club_nft_count` TON DNS Club NFTs. Deploying costs the
-`deploy_floor` plus whatever `--initial-balance` you attach as bidding funds.
+Tracking costs a per-newly-tracked-domain fee, charged on add and replace. `fees.fee_per_domain` from
+`automation.bidder-config` is the *list* price; each TON DNS Club NFT the wallet holds takes
+`1 / fees.free_club_nft_count` off it, so `fees.free_club_nft_count` of them make tracking free. A
+wallet holding none pays the list price; any holding in between pays a real partial price. What THIS
+wallet pays is
+`fee.fee_per_domain` on `automation.bidder-status`, beside `fee.full_fee_per_domain` and
+`fee.club_nft_count` — quote the batch as that per-domain price times the number of *newly* tracked
+domains, and work out any percentage from the two amounts rather than from the NFT count, since the
+amounts are what the co-signed payload charges. Deploying costs the `deploy_floor` plus whatever
+`--initial-balance` you attach as bidding funds.
 
 Everything after this needs auth, and the prepare-backed `build-*` commands need a token minted with the
 `automation` scope. That scope cannot be added to an existing token — there is no elevation endpoint,

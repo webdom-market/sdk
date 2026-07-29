@@ -6520,12 +6520,18 @@ components:
               allOf:
                 - $ref: '#/components/schemas/Money'
               description: |
-                **List price.** The caller's own price is `fee.fee_per_domain` on
-                `GET /automation/bidder`, which is `0` for a club holder; this route is
-                unauthenticated and has nobody to price against.
+                **List price** — what a wallet holding no TON DNS Club NFTs pays per newly
+                tracked domain, and the top of a sliding scale rather than one half of a
+                cliff: each club NFT held takes a `free_club_nft_count`-th off, and
+                `free_club_nft_count` of them take it to zero. This route is unauthenticated,
+                so it can only quote the list price; the caller's own place on the scale is
+                `fee.fee_per_domain` on `GET /automation/bidder`.
             free_club_nft_count:
               type: integer
-              description: TON DNS Club NFTs that make a wallet fee-exempt.
+              description: |
+                TON DNS Club NFTs that take `fee_per_domain` to zero, and the denominator of
+                the discount step — the step is derived from this threshold, not configured
+                beside it. At the default of `8`, each club NFT is worth 12.5%.
           required: [fee_per_domain, free_club_nft_count]
         deploy_floor:
           allOf:
@@ -6626,18 +6632,38 @@ components:
           allOf:
             - $ref: '#/components/schemas/Money'
           description: |
-            The price the add/replace prepares charge. `0` exactly when this wallet is
-            exempt — either `allowlisted`, or holding `free_club_nft_count` club NFTs.
+            **Effective price** for this wallet — what the add/replace prepares charge per
+            *newly* tracked domain, and the figure they multiply by the new-domain count
+            (`commission == fee_per_domain × new_count`, exactly).
+
+            A point on a sliding scale off `full_fee_per_domain`, not one of two values:
+            `full_fee_per_domain × max(0, free_club_nft_count - club_nft_count) //
+            free_club_nft_count`, floored to whole base units so it rounds in the wallet's
+            favour. `0` when `allowlisted`, once `club_nft_count` reaches
+            `free_club_nft_count`, or when `free_club_nft_count <= 0`.
+        full_fee_per_domain:
+          allOf:
+            - $ref: '#/components/schemas/Money'
+          description: |
+            **List price** before any club-NFT discount — the same figure
+            `GET /automation/bidder/config` publishes as `fees.fee_per_domain`, repeated here
+            so an authenticated caller can report "6.25 of 10 TON per domain, 3 of 8 club
+            NFTs" without a second, unauthenticated call. Derive any percentage from these
+            two amounts, which are what the co-signed payload charges.
         free_club_nft_count:
           type: integer
-          description: Club NFTs required for exemption.
+          description: Club NFTs that take `fee_per_domain` to zero — the denominator of the scale above.
         club_nft_count:
           type: integer
-          description: Club NFTs this wallet holds, against `free_club_nft_count`.
+          description: |
+            Club NFTs this wallet beneficially owns — its position on the scale. One listed for
+            sale still counts; ownership only moves when the sale settles. Not clamped to
+            `free_club_nft_count`.
         allowlisted:
           type: boolean
       required:
         - fee_per_domain
+        - full_fee_per_domain
         - free_club_nft_count
         - club_nft_count
         - allowlisted

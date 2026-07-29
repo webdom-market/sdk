@@ -430,16 +430,39 @@ const AUTOMATION_READ_CASES = [
         response: envelope({
             enabled: true,
             limits: { max_domains: 300, max_domains_per_replace: 100 },
-            fees: { fee_per_domain: { amount: '1000000000', amount_decimal: '1', decimals: 9, currency: 'TON' } },
+            // The `fees` block carries BOTH of the schema's required fields
+            // (agent-api-openapi.yaml `required: [fee_per_domain, free_club_nft_count]`, mirrored
+            // as non-optional in src/generated/agent-api.ts `BidderConfig.fees`). A fixture missing
+            // `free_club_nft_count` is not a shape the server can emit, and it hides the field a
+            // client needs to derive the per-NFT step (100 / 8 = 12.5%) from this public route.
+            //
+            // The 10 TON here is the same figure the two status fixtures below quote as
+            // `fee.full_fee_per_domain` (:455 and :488), and that equality is the invariant, not a
+            // coincidence: this route is unauthenticated and can only publish the list price, while
+            // the status card repeats that list price beside the caller's discounted one so an
+            // agent can say "6.25 of 10 TON, 3 of 8 club NFTs" without a second hop here. Quoting a
+            // different number in the two fixtures would teach a reader that the list price
+            // disagrees with itself across routes.
+            fees: {
+                fee_per_domain: { amount: '10000000000', amount_decimal: '10', decimals: 9, currency: 'TON' },
+                free_club_nft_count: 8
+            },
             wallet_messages: { claim_nft_value: { amount: '100000000', amount_decimal: '0.1', decimals: 9, currency: 'TON' } }
         }),
         assertHighLevel(result: any) {
             expect(result.enabled).toBe(true);
             expect(result.limits.max_domains_per_replace).toBe(100);
+            // Pin the cross-route equality in code, not only in the comment above: a later edit to
+            // either literal has to break a test rather than quietly split the list price in two.
+            expect(result.fees.fee_per_domain.amount).toBe('10000000000');
+            expect(result.fees.free_club_nft_count).toBe(8);
         }
     },
     {
-        name: 'bidder status',
+        // A wallet at the free threshold: 8 of 8 club NFTs, so the scale has run all the way down
+        // to 0. This is the one point the old binary cliff could also produce -- the partial case
+        // below covers the rest of the scale.
+        name: 'bidder status for a wallet that pays nothing',
         expectedUrl: `${API_BASE}/automation/bidder`,
         highLevelCall: (sdk: Sdk) => sdk.api.automation.bidder.status(),
         rawCall: (sdk: Sdk) => sdk.raw.automation.bidder.status(),
@@ -447,11 +470,63 @@ const AUTOMATION_READ_CASES = [
             enabled: true,
             bidder: null,
             funding: null,
-            fee: { fee_per_domain: { amount: '0', amount_decimal: '0', decimals: 9, currency: 'TON' } }
+            fee: {
+                fee_per_domain: { amount: '0', amount_decimal: '0', decimals: 9, currency: 'TON' },
+                full_fee_per_domain: { amount: '10000000000', amount_decimal: '10', decimals: 9, currency: 'TON' },
+                free_club_nft_count: 8,
+                club_nft_count: 8,
+                allowlisted: false
+            }
         }),
         assertHighLevel(result: any) {
             expect(result.bidder).toBeNull();
             expect(result.funding).toBeNull();
+            // Free is a price, not a flag -- the agent card publishes no `fee_exempt` boolean, so
+            // "does this wallet pay?" is read off the amount and nowhere else.
+            expect(result.fee.fee_per_domain.amount).toBe('0');
+            expect(result.fee.full_fee_per_domain.amount).toBe('10000000000');
+        }
+    },
+    {
+        // 3 of 8 club NFTs -> 3/8 off a 10 TON list price = 6.25 TON, strictly between free and
+        // list. The old cliff had no way to emit such a row, so nothing on the SDK surface had ever
+        // been exercised on a price that is neither 0 nor `full_fee_per_domain`.
+        name: 'bidder status for a partial club holder',
+        expectedUrl: `${API_BASE}/automation/bidder`,
+        highLevelCall: (sdk: Sdk) => sdk.api.automation.bidder.status(),
+        rawCall: (sdk: Sdk) => sdk.raw.automation.bidder.status(),
+        response: envelope({
+            enabled: true,
+            bidder: {
+                address: TEST_ADDRESS,
+                domains_count: 4,
+                claim_nft_value: { amount: '140000000', amount_decimal: '0.14', decimals: 9, currency: 'TON' }
+            },
+            funding: null,
+            fee: {
+                fee_per_domain: { amount: '6250000000', amount_decimal: '6.25', decimals: 9, currency: 'TON' },
+                full_fee_per_domain: { amount: '10000000000', amount_decimal: '10', decimals: 9, currency: 'TON' },
+                free_club_nft_count: 8,
+                club_nft_count: 3,
+                allowlisted: false
+            }
+        }),
+        assertHighLevel(result: any) {
+            const fee = result.fee;
+            const paid = Number(fee.fee_per_domain.amount);
+            const list = Number(fee.full_fee_per_domain.amount);
+            expect(paid).toBeGreaterThan(0);
+            expect(paid).toBeLessThan(list);
+            // A consumer derives the percentage from the two AMOUNTS -- never from
+            // `club_nft_count x (100 / free_club_nft_count)`, and never from a `discount_bp` on the
+            // wire, because the amounts are what the co-signed payload actually charges. The step
+            // reproduces them exactly at these values, which is the invariant worth pinning: if the
+            // backend ever stopped deriving the step from the threshold, these two disagree.
+            expect((1 - paid / list) * 100).toBeCloseTo(fee.club_nft_count * (100 / fee.free_club_nft_count));
+            // `commission == fee_per_domain x new_domains_count`: the backend prices per domain and
+            // then multiplies, so a 3-domain batch off this card is exactly three of these and a
+            // client can quote a batch without a round trip.
+            expect(paid * 3).toBe(18750000000);
         }
     },
     {
