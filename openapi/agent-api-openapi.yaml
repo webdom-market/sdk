@@ -1,17 +1,17 @@
 openapi: 3.0.3
 info:
-  title: Webdom Agent API
+  title: webdom Agent API
   version: 0.1.0
   license:
     name: Apache-2.0
     url: https://www.apache.org/licenses/LICENSE-2.0.html
   description: |
-    Machine-oriented API for AI agents operating on the Webdom marketplace: normalized
+    Machine-oriented API for AI agents operating on the webdom marketplace: normalized
     models for domains, deals, offers, users, analytics and history.
 
     Auth and throughput:
     - every endpoint accepts an optional `Authorization: Bearer <token>`, obtained by exchanging a TON Proof challenge;
-    - authenticated: 5 rps, burst 20, enforced per wallet and per client IP. Anonymous: 1 rps per client IP, so sending a valid bearer on any endpoint — including ones that need no identity to answer — raises the applied limit;
+    - authenticated: 5 rps, burst 20, enforced per wallet and per client IP. Anonymous: 1 rps, burst 20, per client IP (per /64 for IPv6). On top of that, all anonymous requests share a ceiling, and so do all authenticated ones (scopes `anonymous` and `authenticated`; lower for requests that can take seconds). A request that a shared ceiling refuses still counts for the caller. Of the requests that can take seconds only a few run at the same time, and fewer for one caller; more are refused at once with scope `server`. A valid bearer on any endpoint — including ones that need no identity to answer — raises the limit;
     - a malformed, unknown, expired or revoked token is rejected with `401` (`TOKEN_INVALID`, `TOKEN_EXPIRED` or `TOKEN_REVOKED`) and never degrades to the anonymous tier;
     - to raise the default limit, contact `t.me/domainer`.
 
@@ -62,9 +62,10 @@ tags:
       - **Scopes are fixed at mint time.** The seven prepares require the `automation` scope;
         the nine reads require `read` (`GET /automation/bidder/config` requires nothing). An
         existing token cannot be elevated — see `GET /auth/ton-proof/payload`.
-      - **The buyer is gated by TON DNS Club NFTs, the bidder is not.** The three buyer prepares
-        and `GET /automation/buyer/match-preview` require 8+ club NFTs and answer `403`
-        `PRECONDITION_FAILED` otherwise. The bidder charges a per-domain fee instead.
+      - **The buyer is gated by NFT holdings, the bidder is not.** The three buyer prepares
+        and `GET /automation/buyer/match-preview` require 8+ TON DNS Club NFTs or any
+        "webdom.market invest" NFT and answer `403` `PRECONDITION_FAILED` otherwise. The bidder
+        charges a per-domain fee instead, which the same invest NFT waives.
       - **`binding.nonce` decides whether a payload can be replayed.** It is non-null only on
         the three co-signed *bidder* writes (add / replace / update), which pin the contract's
         `int_seqno` with strict equality. It is `null` on both deploys and both buyer writes,
@@ -291,7 +292,7 @@ paths:
           in: query
           style: form
           explode: true
-          description: Category filters, OR-ed.
+          description: Category filters, OR-ed. Use uncategorized for domains with no assigned categories (empty or null).
           schema:
             type: array
             items:
@@ -311,7 +312,13 @@ paths:
           in: query
           style: form
           explode: true
-          description: DNS record presence filters, AND-ed.
+          description: |
+            DNS record presence filters, AND-ed. `no_records` and `broken_records` are the
+            inverses: `no_records` matches domains that genuinely carry no records,
+            `broken_records` those whose records could not be read (see
+            `DnsRecordsStatus`). Neither combines with anything — pairing either with any
+            other value, or with each other, yields an empty result set rather than a
+            `400`.
           schema:
             type: array
             items:
@@ -325,7 +332,7 @@ paths:
             type: array
             items:
               type: string
-              enum: [club_10k, club_100k]
+              enum: [club_10k, club_100k, club_1m, club_10m, club_100m]
         - name: marketplaces
           in: query
           style: form
@@ -523,6 +530,11 @@ paths:
       description: |
         Deal search with cursor pagination. Multi-value filters (`types`, `states`) combine
         with OR.
+
+        One request looks at no more than about 80,000 deals. A page can therefore have fewer
+        items than `limit`, or none, and still `has_more: true`: continue with `next_cursor`.
+        With a price sort a page that deep is a `400` `INVALID_ARGUMENT` instead; narrow the
+        search down, for example with `states=active`.
       parameters:
         - name: types
           in: query
@@ -934,7 +946,7 @@ paths:
           schema:
             type: array
             items:
-              $ref: '#/components/schemas/DomainActionType'
+              $ref: '#/components/schemas/DomainActionTypeFilter'
         - $ref: '#/components/parameters/AfterTime'
         - $ref: '#/components/parameters/BeforeTime'
         - name: after_lt
@@ -1397,7 +1409,7 @@ paths:
           schema:
             type: array
             items:
-              $ref: '#/components/schemas/DomainActionType'
+              $ref: '#/components/schemas/DomainActionTypeFilter'
         - name: domain_name
           in: query
           description: Exact domain-name filter.
@@ -1416,7 +1428,7 @@ paths:
             $ref: '#/components/schemas/AddressObject'
         - name: only_webdom
           in: query
-          description: Restrict the feed to transactions attributed to Webdom.
+          description: Restrict the feed to transactions attributed to webdom.
           schema:
             type: boolean
             default: false
@@ -1518,7 +1530,7 @@ paths:
             $ref: '#/components/schemas/AddressObject'
         - name: only_webdom
           in: query
-          description: Restrict the feed to sales attributed to Webdom.
+          description: Restrict the feed to sales attributed to webdom.
           schema:
             type: boolean
             default: false
@@ -1716,7 +1728,7 @@ paths:
       summary: Get the caller's Autobidder contract, fee card and funding requirement
       description: |
         The caller's Autobidder: contract card, the price *this* wallet pays per domain, and the
-        portfolio funding requirement as of the engine's last sweep.
+        portfolio funding requirement as last stored by the engine (at most ~30 s behind its sweep).
 
         **Always `200`.** A wallet with no contract gets `bidder: null` and `funding: null`,
         never a `404`.
@@ -1727,8 +1739,10 @@ paths:
 
         `funding` is read off the stored row, never recomputed. The engine sweeps `active`
         bidders only, so a provisioning, paused or never-swept contract gets `null` — do not
-        flatten that to zeros, which would read as "fully funded". After topping the contract up,
-        check `funding.computed_at` before concluding the shortfall cleared.
+        flatten that to zeros, which would read as "fully funded". The engine rewrites the stored
+        figures when `required_total` changes and otherwise at most every 30 seconds, so
+        `funding.computed_at` can be up to ~30 s older than the engine's last sweep. After topping
+        the contract up, check `funding.computed_at` before concluding the shortfall cleared.
 
         Blocked domains are published per entry as `blocked_reason` on
         `GET /automation/bidder/domains`; there is no whole-feed count here.
@@ -1895,7 +1909,7 @@ paths:
     get:
       tags: [Automation]
       operationId: getAutomationBuyerConfig
-      summary: Get Autobuyer limits and the caller's club-NFT eligibility
+      summary: Get Autobuyer limits and the caller's NFT eligibility
       description: |
         Static Autobuyer limits plus the `eligibility` block that explains why the other buyer
         reads may be empty and what would change that.
@@ -2098,8 +2112,9 @@ paths:
         path detects it. An invalid pattern, PCRE2-only syntax on the `re2` engine, or a
         non-ASCII pattern is a `400` carrying the engine's own reason.
 
-        **Club-gated**: an ineligible caller gets `403` `PRECONDITION_FAILED` with
-        `details.club_nft_count` and `details.required_club_nfts`. Works whether or not an
+        **Club-gated** (or any invest NFT, see `AutomationEligibility`): an ineligible caller
+        gets `403` `PRECONDITION_FAILED` with `details.club_nft_count`,
+        `details.required_club_nfts` and `details.invest_nft_count`. Works whether or not an
         Autobuyer is deployed.
 
         Requires the `read` scope plus club eligibility. `rate_limit_cost`: **10**.
@@ -2240,7 +2255,7 @@ paths:
         item itself. An unminted `.ton` or `.t.me` name resolves to its deterministic item
         address — that is how a future primary auction is pre-armed, and is a supported use.
 
-        `commission` is priced from a club-NFT holdings snapshot taken at prepare time and is
+        `commission` is priced from an NFT holdings snapshot taken at prepare time and is
         signature-locked in flight: an NFT sold before broadcasting keeps the price the caller
         consented to, and the payload cannot be re-priced.
 
@@ -2471,7 +2486,7 @@ paths:
         prepare from a wallet derives the same address and lands on the same `provisioning` row.
 
         **Club-gated**: `403` `PRECONDITION_FAILED` when the wallet holds too few TON DNS Club
-        NFTs, with the N-of-M in `details`. Requires the `automation` scope.
+        NFTs and no invest NFT, with the N-of-M in `details`. Requires the `automation` scope.
         `rate_limit_cost`: **10**.
       security:
         - AgentBearerAuth: []
@@ -2699,10 +2714,13 @@ components:
       description: |
         Which bucket the figures describe. `wallet` and `ip` are the ordinary request buckets;
         `auth` is the tighter bucket charged for presenting a bad bearer credential and appears
-        only on a `429` that replaced a `401`.
+        only on a `429` that replaced a `401`. `anonymous` and `authenticated` are the ceilings
+        that all requests without or with a bearer share; they appear only on a `429`, whose
+        figures then do not describe the caller's own limit. `server` means too many slow
+        requests are running at this moment; that `429` carries no other `X-RateLimit-*` header.
       schema:
         type: string
-        enum: [wallet, ip, auth]
+        enum: [wallet, ip, auth, anonymous, authenticated, server]
     RateLimitPolicy:
       description: Applied policy, for example `5rps; burst=20`.
       schema:
@@ -3010,8 +3028,9 @@ components:
         cases: `INSUFFICIENT_SCOPE` (the token was minted without the scope this route needs —
         scopes cannot be added to an existing token, mint a new one via
         `GET /auth/ton-proof/payload?scopes=…`), `PRECONDITION_FAILED` (the caller is authorized
-        but a state precondition fails — on the auto-buy routes, insufficient TON DNS Club NFTs,
-        with `details.club_nft_count` and `details.required_club_nfts`), or `FORBIDDEN`.
+        but a state precondition fails — on the auto-buy routes, too few TON DNS Club NFTs and no
+        invest NFT, with `details.club_nft_count`, `details.required_club_nfts` and
+        `details.invest_nft_count`), or `FORBIDDEN`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/RequestId'
@@ -3065,7 +3084,8 @@ components:
         `terminal: true` and means an operator must act — retrying it will never succeed.
         `EXPANSION_PENDING` additionally carries `Retry-After`, computed from the live global
         expansion queue depth (`error.details.queue_depth`); honour the header rather than
-        polling on a fixed interval.
+        polling on a fixed interval. `/catalog/domains/available-labels` sends it too while its
+        snapshot is missing or being rebuilt.
       headers:
         Retry-After:
           $ref: '#/components/headers/RetryAfter'
@@ -3285,7 +3305,7 @@ components:
 
     DnsRecordType:
       type: string
-      enum: [wallet, ton_storage, ton_site, picture, image, description, links]
+      enum: [wallet, ton_storage, ton_site, picture, image, description, links, no_records, broken_records]
 
     DealType:
       type: string
@@ -3336,11 +3356,40 @@ components:
         - change_records
         - change_sale_price
 
+    DomainActionTypeFilter:
+      type: string
+      description: |
+        Everything `DomainActionType` accepts, plus the two halves of `primary_purchase`.
+
+        `mint_purchase` selects the primary sales of never-owned domains; `expired_purchase`
+        selects the re-auctions of domains that expired after a year unrenewed. They are
+        FILTER NAMES only -- a matching row is still returned with
+        `action_type: primary_purchase` and the `expired_purchase` flag -- and asking for
+        `primary_purchase` itself keeps returning both halves. Requesting a half narrows only
+        the primary-purchase rows: any other type in the same request comes back untouched.
+      enum:
+        - primary_purchase
+        - mint_purchase
+        - expired_purchase
+        - secondary_purchase
+        - put_on_sale
+        - cancel_sale
+        - put_on_auction
+        - dns_auction_bid
+        - cancel_auction
+        - transfer
+        - renew
+        - change_records
+        - change_sale_price
+
     NftActionType:
       type: string
       description: |
         Action type of a TON DNS Club NFT transaction. `primary_purchase` is the mint itself,
         sold through a minter contract; the collection is fully minted, so no new ones occur.
+        `revenue_claim` is the holder collecting the item's revenue share: the NFT goes to the
+        RevenueDistributor and comes straight back, and that round trip is one row (the
+        transfer in); the return is not a separate `transfer`.
       enum:
         - primary_purchase
         - secondary_purchase
@@ -3351,6 +3400,7 @@ components:
         - cancel_auction
         - transfer
         - change_sale_price
+        - revenue_claim
 
     AddressObject:
       type: string
@@ -3533,8 +3583,8 @@ components:
           type: object
           description: |
             Structured context, present only for codes that define it:
-            `TOO_MANY_REQUESTS` — `scope` (`wallet`, `ip` or `auth`), `limit_rps`, `burst`,
-            `retry_after_seconds`, `message`;
+            `TOO_MANY_REQUESTS` — `scope` (`wallet`, `ip`, `auth`, `anonymous`, `authenticated` or `server`), `limit_rps`, `burst`,
+            `retry_after_seconds`, `message` (`server` has no `limit_rps` and `burst`);
             `INSUFFICIENT_SCOPE` — `required_scope`, `granted_scopes`;
             `TOKEN_EXPIRED` — `expires_at`; `TOKEN_REVOKED` — `revoked_at`;
             `METHOD_NOT_ALLOWED` — `allowed_methods`;
@@ -3550,7 +3600,7 @@ components:
             `queue_depth` (the whole global queue, other tenants included) and `terminal: false`;
             `NOT_CONFIGURED` / `CHAIN_UNAVAILABLE` — `terminal`;
             `PRECONDITION_FAILED` on the buyer routes — `club_nft_count`, `required_club_nfts`,
-            `allowlisted`;
+            `invest_nft_count`, `allowlisted`;
             `CONFLICT` from the `Idempotency-Key` layer — `reason`, either
             `idempotency_key_reused` (same key, different request) or `idempotency_key_in_flight`.
           additionalProperties: true
@@ -3622,7 +3672,27 @@ components:
         raw:
           type: object
           additionalProperties: true
-      required: [wallet, ton_site, ton_storage, picture, image, description, links, raw]
+        status:
+          $ref: '#/components/schemas/DnsRecordsStatus'
+      required: [wallet, ton_site, ton_storage, picture, image, description, links, raw, status]
+
+    DnsRecordsStatus:
+      type: string
+      description: |
+        Why the record set looks the way it does. An empty `raw` on its own is ambiguous —
+        `empty` and `broken` both produce one — so read this before telling a user a domain
+        has no DNS records.
+
+        - `empty` — the domain genuinely has no records.
+        - `ok` — every record was read.
+        - `partial` — read, but at least one value cell was not decodable; it appears in
+          `raw` as the literal string `unknown_value`.
+        - `broken` — the records could not be read at all. Most often the item's content
+          is not the DNS content cell the domain contract stores but an ordinary
+          off-chain-content cell (e.g. `xn--c1ad6acp.ton`); it also covers a records
+          hashmap that fails to deserialize. `raw` is `{}` here and must NOT be presented
+          as "no DNS records".
+      enum: [empty, ok, partial, broken]
 
     CurrentSaleSummary:
       type: object
@@ -4506,6 +4576,19 @@ components:
           nullable: true
         is_webdom:
           type: boolean
+        expired_purchase:
+          type: boolean
+          description: |
+            `.ton` only, and meaningful on `primary_purchase` (and on the `dns_auction_bid`
+            rows of the same auction). `true` marks the re-auction of a domain that went a
+            full year unrenewed: anyone may then send `op::dns_balance_release`, which zeroes
+            the owner and opens a one-week auction. `false` is the mint of a never-owned
+            domain, sold by the collection in a one-hour auction.
+
+            Both settle as `action_type: primary_purchase` with the DNS collection as the
+            seller and no previous owner, so this flag is the only thing that tells them
+            apart. It is published as a field rather than a new action type deliberately --
+            clients matching on `action_type` keep working unchanged.
         actors:
           $ref: '#/components/schemas/TransactionActors'
         other_info:
@@ -4521,6 +4604,7 @@ components:
         - deal_address
         - price
         - is_webdom
+        - expired_purchase
         - actors
         - other_info
 
@@ -4638,10 +4722,10 @@ components:
           description: Whether the ownership change was settled through an offer contract.
         auto_buy:
           type: boolean
-          description: Whether a tracked Webdom auto-buyer executed the purchase.
+          description: Whether a tracked webdom auto-buyer executed the purchase.
         auto_bid:
           type: boolean
-          description: Whether a tracked Webdom auto-bidder placed the bid.
+          description: Whether a tracked webdom auto-bidder placed the bid.
         auction_started:
           type: boolean
           description: Set on the `dns_auction_bid` row that opened the auction.
@@ -6158,7 +6242,7 @@ components:
           $ref: '#/components/schemas/StatusState'
         queues:
           type: object
-          description: Keyed by queue name — `domains`, `deals`, `marketplace`, `club`. Empty when unreadable.
+          description: Keyed by queue name — `domains`, `deals`, `marketplace`, `club`, `invest`. Empty when unreadable.
           additionalProperties:
             $ref: '#/components/schemas/StatusQueue'
         dead_letter_depth:
@@ -6313,6 +6397,11 @@ components:
         required_club_nfts:
           type: integer
           description: How many are needed. Reported even for an allow-listed caller.
+        invest_nft_count:
+          type: integer
+          description: |
+            "webdom.market invest" NFTs currently owned by this wallet. One is enough: an investor
+            is eligible regardless of `club_nft_count`.
         allowlisted:
           type: boolean
           description: |
@@ -6326,6 +6415,7 @@ components:
       required:
         - club_nft_count
         - required_club_nfts
+        - invest_nft_count
         - allowlisted
         - gated_endpoints
 
@@ -6523,7 +6613,8 @@ components:
                 **List price** — what a wallet holding no TON DNS Club NFTs pays per newly
                 tracked domain, and the top of a sliding scale rather than one half of a
                 cliff: each club NFT held takes a `free_club_nft_count`-th off, and
-                `free_club_nft_count` of them take it to zero. This route is unauthenticated,
+                `free_club_nft_count` of them take it to zero. A single "webdom.market invest"
+                NFT also takes it to zero. This route is unauthenticated,
                 so it can only quote the list price; the caller's own place on the scale is
                 `fee.fee_per_domain` on `GET /automation/bidder`.
             free_club_nft_count:
@@ -6639,8 +6730,8 @@ components:
             A point on a sliding scale off `full_fee_per_domain`, not one of two values:
             `full_fee_per_domain × max(0, free_club_nft_count - club_nft_count) //
             free_club_nft_count`, floored to whole base units so it rounds in the wallet's
-            favour. `0` when `allowlisted`, once `club_nft_count` reaches
-            `free_club_nft_count`, or when `free_club_nft_count <= 0`.
+            favour. `0` when `allowlisted`, when `invest_nft_count > 0`, once `club_nft_count`
+            reaches `free_club_nft_count`, or when `free_club_nft_count <= 0`.
         full_fee_per_domain:
           allOf:
             - $ref: '#/components/schemas/Money'
@@ -6659,6 +6750,10 @@ components:
             Club NFTs this wallet beneficially owns — its position on the scale. One listed for
             sale still counts; ownership only moves when the sale settles. Not clamped to
             `free_club_nft_count`.
+        invest_nft_count:
+          type: integer
+          description: |
+            "webdom.market invest" NFTs this wallet beneficially owns. Any at all waives the fee.
         allowlisted:
           type: boolean
       required:
@@ -6666,13 +6761,14 @@ components:
         - full_fee_per_domain
         - free_club_nft_count
         - club_nft_count
+        - invest_nft_count
         - allowlisted
 
     BidderFunding:
       type: object
       description: |
-        The portfolio funding requirement **as of the engine's last sweep** — read off the stored
-        row, never recomputed per request.
+        The portfolio funding requirement as last stored by the engine (rewritten when it changes,
+        otherwise at most every 30 s) — read off the stored row, never recomputed per request.
 
         The whole object is `null` for a contract the engine has not swept (provisioning, paused,
         or newly deployed). Do not flatten that to zeros: a zero here would read as "fully
@@ -6687,14 +6783,17 @@ components:
         shortfall:
           allOf:
             - $ref: '#/components/schemas/Money'
-          description: '`required_total` minus the balance at sweep time, floored at zero.'
+          description: |
+            `required_total` minus the contract's balance as currently stored (refreshed by
+            settlement independently of the sweep), floored at zero.
         computed_at:
           type: string
           format: date-time
           description: |
-            When the engine computed these figures — as of the last sweep, never as of this
-            request. After topping the contract up, check this before concluding the shortfall
-            has cleared.
+            When the engine computed `required_total`, never as of this request. The engine stores
+            it when it changes and otherwise at most every 30 seconds, so this can be up to ~30 s
+            older than its last sweep. After topping the contract up, check this before concluding
+            the shortfall has cleared.
       required: [required_total, shortfall, computed_at]
 
     BidderStatus:
@@ -6852,9 +6951,10 @@ components:
         min_bid_increment_bp:
           type: integer
           description: |
-            Growth guard in basis points over `current_bid`, this contract's high-water mark
-            of its **own attempted** bids — not over the auction's standing bid. A floor only:
-            the engine bids the larger of this and what the auction itself requires.
+            Minimum step in basis points over the auction's standing bid. The contract also
+            enforces it over `current_bid`, the high-water mark of its **own attempted** bids.
+            The engine bids the largest of the two and the auction's own minimum, but never
+            more than a `.t.me` or webdom buy-now price, which already wins.
         bid_timing_seconds:
           type: integer
           description: |
@@ -7484,9 +7584,9 @@ components:
         min_bid_increment_bp:
           type: integer
           description: |
-            Growth guard in basis points over `current_bid`, not over the auction's standing
-            bid. A floor only — the engine bids the larger of this and what the auction
-            requires. Server default applies when omitted.
+            Minimum step in basis points over the auction's standing bid and over
+            `current_bid`; the engine bids the larger of these and the auction's own minimum.
+            Server default applies when omitted.
         bid_timing_seconds:
           type: integer
           description: |
@@ -7815,7 +7915,7 @@ components:
               allOf:
                 - $ref: '#/components/schemas/Money'
               description: |
-                Priced from a club-NFT holdings snapshot taken at prepare time and
+                Priced from an NFT holdings snapshot taken at prepare time and
                 **signature-locked in flight**: selling an NFT before broadcasting keeps this
                 price, and the payload cannot be re-priced.
             domains:

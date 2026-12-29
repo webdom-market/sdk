@@ -20,14 +20,26 @@ export const CHARACTER_FILTERS = [
     'with_hyphens',
     'hyphen_separated'
 ] as const;
-export const DNS_RECORD_TYPES = ['wallet', 'ton_storage', 'ton_site'] as const;
-export const CLUBS = ['club_10k', 'club_100k'] as const;
+export const DNS_RECORD_TYPES = [
+    'wallet',
+    'ton_storage',
+    'ton_site',
+    'picture',
+    'image',
+    'description',
+    'links',
+    'no_records',
+    'broken_records'
+] as const;
+export const CLUBS = ['club_10k', 'club_100k', 'club_1m', 'club_10m', 'club_100m'] as const;
 export const MARKETPLACES = ['webdom', 'getgems', 'fragment', 'marketapp'] as const;
 export const DEAL_TYPES = ['fix_price_sale', 'auction', 'domains_swap'] as const;
 export const DEAL_STATES = ['uninitialized', 'active', 'completed', 'cancelled'] as const;
 export const CURRENCIES = ['TON', 'USDT', 'WEB3'] as const;
 export const DOMAIN_ACTION_TYPES = [
     'primary_purchase',
+    'mint_purchase',
+    'expired_purchase',
     'secondary_purchase',
     'put_on_sale',
     'cancel_sale',

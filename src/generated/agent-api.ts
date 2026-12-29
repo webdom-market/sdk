@@ -196,7 +196,7 @@ export interface paths {
         /**
          * Get the caller's Autobidder contract, fee card and funding requirement
          * @description The caller's Autobidder: contract card, the price *this* wallet pays per domain, and the
-         *     portfolio funding requirement as of the engine's last sweep.
+         *     portfolio funding requirement as last stored by the engine (at most ~30 s behind its sweep).
          *
          *     **Always `200`.** A wallet with no contract gets `bidder: null` and `funding: null`,
          *     never a `404`.
@@ -207,8 +207,10 @@ export interface paths {
          *
          *     `funding` is read off the stored row, never recomputed. The engine sweeps `active`
          *     bidders only, so a provisioning, paused or never-swept contract gets `null` — do not
-         *     flatten that to zeros, which would read as "fully funded". After topping the contract up,
-         *     check `funding.computed_at` before concluding the shortfall cleared.
+         *     flatten that to zeros, which would read as "fully funded". The engine rewrites the stored
+         *     figures when `required_total` changes and otherwise at most every 30 seconds, so
+         *     `funding.computed_at` can be up to ~30 s older than the engine's last sweep. After topping
+         *     the contract up, check `funding.computed_at` before concluding the shortfall cleared.
          *
          *     Blocked domains are published per entry as `blocked_reason` on
          *     `GET /automation/bidder/domains`; there is no whole-feed count here.
@@ -464,7 +466,7 @@ export interface paths {
          *     item itself. An unminted `.ton` or `.t.me` name resolves to its deterministic item
          *     address — that is how a future primary auction is pre-armed, and is a supported use.
          *
-         *     `commission` is priced from a club-NFT holdings snapshot taken at prepare time and is
+         *     `commission` is priced from an NFT holdings snapshot taken at prepare time and is
          *     signature-locked in flight: an NFT sold before broadcasting keeps the price the caller
          *     consented to, and the payload cannot be re-priced.
          *
@@ -575,7 +577,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get Autobuyer limits and the caller's club-NFT eligibility
+         * Get Autobuyer limits and the caller's NFT eligibility
          * @description Static Autobuyer limits plus the `eligibility` block that explains why the other buyer
          *     reads may be empty and what would change that.
          *
@@ -693,7 +695,7 @@ export interface paths {
          *     prepare from a wallet derives the same address and lands on the same `provisioning` row.
          *
          *     **Club-gated**: `403` `PRECONDITION_FAILED` when the wallet holds too few TON DNS Club
-         *     NFTs, with the N-of-M in `details`. Requires the `automation` scope.
+         *     NFTs and no invest NFT, with the N-of-M in `details`. Requires the `automation` scope.
          *     `rate_limit_cost`: **10**.
          */
         post: operations["prepareAutomationBuyerDeploy"];
@@ -725,8 +727,9 @@ export interface paths {
          *     path detects it. An invalid pattern, PCRE2-only syntax on the `re2` engine, or a
          *     non-ASCII pattern is a `400` carrying the engine's own reason.
          *
-         *     **Club-gated**: an ineligible caller gets `403` `PRECONDITION_FAILED` with
-         *     `details.club_nft_count` and `details.required_club_nfts`. Works whether or not an
+         *     **Club-gated** (or any invest NFT, see `AutomationEligibility`): an ineligible caller
+         *     gets `403` `PRECONDITION_FAILED` with `details.club_nft_count`,
+         *     `details.required_club_nfts` and `details.invest_nft_count`. Works whether or not an
          *     Autobuyer is deployed.
          *
          *     Requires the `read` scope plus club eligibility. `rate_limit_cost`: **10**.
@@ -875,6 +878,11 @@ export interface paths {
          * Search deals
          * @description Deal search with cursor pagination. Multi-value filters (`types`, `states`) combine
          *     with OR.
+         *
+         *     One request looks at no more than about 80,000 deals. A page can therefore have fewer
+         *     items than `limit`, or none, and still `has_more: true`: continue with `next_cursor`.
+         *     With a price sort a page that deep is a `400` `INVALID_ARGUMENT` instead; narrow the
+         *     search down, for example with `states=active`.
          */
         get: operations["listDeals"];
         put?: never;
@@ -1428,6 +1436,11 @@ export interface components {
             club_nft_count: number;
             /** @description The routes this gate applies to, as `METHOD /path` strings. */
             gated_endpoints: string[];
+            /**
+             * @description "webdom.market invest" NFTs currently owned by this wallet. One is enough: an investor
+             *     is eligible regardless of `club_nft_count`.
+             */
+            invest_nft_count: number;
             /** @description How many are needed. Reported even for an allow-listed caller. */
             required_club_nfts: number;
         };
@@ -1557,7 +1570,7 @@ export interface components {
         BidderAddDomainsPrepare: components["schemas"]["PrepareBase"] & {
             autobidder_address: components["schemas"]["AddressObject"];
             /**
-             * @description Priced from a club-NFT holdings snapshot taken at prepare time and
+             * @description Priced from an NFT holdings snapshot taken at prepare time and
              *     **signature-locked in flight**: selling an NFT before broadcasting keeps this
              *     price, and the payload cannot be re-priced.
              */
@@ -1621,7 +1634,8 @@ export interface components {
                  * @description **List price** — what a wallet holding no TON DNS Club NFTs pays per newly
                  *     tracked domain, and the top of a sliding scale rather than one half of a
                  *     cliff: each club NFT held takes a `free_club_nft_count`-th off, and
-                 *     `free_club_nft_count` of them take it to zero. This route is unauthenticated,
+                 *     `free_club_nft_count` of them take it to zero. A single "webdom.market invest"
+                 *     NFT also takes it to zero. This route is unauthenticated,
                  *     so it can only quote the list price; the caller's own place on the scale is
                  *     `fee.fee_per_domain` on `GET /automation/bidder`.
                  */
@@ -1784,9 +1798,10 @@ export interface components {
             /** @description The per-entry cap the engine will not bid above. */
             max_bid_amount: components["schemas"]["Money"];
             /**
-             * @description Growth guard in basis points over `current_bid`, this contract's high-water mark
-             *     of its **own attempted** bids — not over the auction's standing bid. A floor only:
-             *     the engine bids the larger of this and what the auction itself requires.
+             * @description Minimum step in basis points over the auction's standing bid. The contract also
+             *     enforces it over `current_bid`, the high-water mark of its **own attempted** bids.
+             *     The engine bids the largest of the two and the auction's own minimum, but never
+             *     more than a `.t.me` or webdom buy-now price, which already wins.
              */
             min_bid_increment_bp: number;
             /**
@@ -1837,9 +1852,9 @@ export interface components {
              */
             max_bid_amount: components["schemas"]["NanotonAmount"];
             /**
-             * @description Growth guard in basis points over `current_bid`, not over the auction's standing
-             *     bid. A floor only — the engine bids the larger of this and what the auction
-             *     requires. Server default applies when omitted.
+             * @description Minimum step in basis points over the auction's standing bid and over
+             *     `current_bid`; the engine bids the larger of these and the auction's own minimum.
+             *     Server default applies when omitted.
              */
             min_bid_increment_bp?: number;
         };
@@ -1876,8 +1891,8 @@ export interface components {
              *     A point on a sliding scale off `full_fee_per_domain`, not one of two values:
              *     `full_fee_per_domain × max(0, free_club_nft_count - club_nft_count) //
              *     free_club_nft_count`, floored to whole base units so it rounds in the wallet's
-             *     favour. `0` when `allowlisted`, once `club_nft_count` reaches
-             *     `free_club_nft_count`, or when `free_club_nft_count <= 0`.
+             *     favour. `0` when `allowlisted`, when `invest_nft_count > 0`, once `club_nft_count`
+             *     reaches `free_club_nft_count`, or when `free_club_nft_count <= 0`.
              */
             fee_per_domain: components["schemas"]["Money"];
             /** @description Club NFTs that take `fee_per_domain` to zero — the denominator of the scale above. */
@@ -1890,10 +1905,12 @@ export interface components {
              *     two amounts, which are what the co-signed payload charges.
              */
             full_fee_per_domain: components["schemas"]["Money"];
+            /** @description "webdom.market invest" NFTs this wallet beneficially owns. Any at all waives the fee. */
+            invest_nft_count: number;
         };
         /**
-         * @description The portfolio funding requirement **as of the engine's last sweep** — read off the stored
-         *     row, never recomputed per request.
+         * @description The portfolio funding requirement as last stored by the engine (rewritten when it changes,
+         *     otherwise at most every 30 s) — read off the stored row, never recomputed per request.
          *
          *     The whole object is `null` for a contract the engine has not swept (provisioning, paused,
          *     or newly deployed). Do not flatten that to zeros: a zero here would read as "fully
@@ -1902,9 +1919,10 @@ export interface components {
         BidderFunding: {
             /**
              * Format: date-time
-             * @description When the engine computed these figures — as of the last sweep, never as of this
-             *     request. After topping the contract up, check this before concluding the shortfall
-             *     has cleared.
+             * @description When the engine computed `required_total`, never as of this request. The engine stores
+             *     it when it changes and otherwise at most every 30 seconds, so this can be up to ~30 s
+             *     older than its last sweep. After topping the contract up, check this before concluding
+             *     the shortfall has cleared.
              */
             computed_at: string;
             /**
@@ -1912,7 +1930,10 @@ export interface components {
              *     where this contract is not already the top bidder.
              */
             required_total: components["schemas"]["Money"];
-            /** @description `required_total` minus the balance at sweep time, floored at zero. */
+            /**
+             * @description `required_total` minus the contract's balance as currently stored (refreshed by
+             *     settlement independently of the sweep), floored at zero.
+             */
             shortfall: components["schemas"]["Money"];
         };
         /**
@@ -2789,12 +2810,30 @@ export interface components {
             raw: {
                 [key: string]: unknown;
             };
+            status: components["schemas"]["DnsRecordsStatus"];
             ton_site: string | null;
             ton_storage: string | null;
             wallet: string | null;
         };
+        /**
+         * @description Why the record set looks the way it does. An empty `raw` on its own is ambiguous —
+         *     `empty` and `broken` both produce one — so read this before telling a user a domain
+         *     has no DNS records.
+         *
+         *     - `empty` — the domain genuinely has no records.
+         *     - `ok` — every record was read.
+         *     - `partial` — read, but at least one value cell was not decodable; it appears in
+         *       `raw` as the literal string `unknown_value`.
+         *     - `broken` — the records could not be read at all. Most often the item's content
+         *       is not the DNS content cell the domain contract stores but an ordinary
+         *       off-chain-content cell (e.g. `xn--c1ad6acp.ton`); it also covers a records
+         *       hashmap that fails to deserialize. `raw` is `{}` here and must NOT be presented
+         *       as "no DNS records".
+         * @enum {string}
+         */
+        DnsRecordsStatus: "empty" | "ok" | "partial" | "broken";
         /** @enum {string} */
-        DnsRecordType: "wallet" | "ton_storage" | "ton_site" | "picture" | "image" | "description" | "links";
+        DnsRecordType: "wallet" | "ton_storage" | "ton_site" | "picture" | "image" | "description" | "links" | "no_records" | "broken_records";
         Domain: {
             address: components["schemas"]["AddressObject"];
             categories: string[];
@@ -2824,6 +2863,18 @@ export interface components {
         };
         /** @enum {string} */
         DomainActionType: "primary_purchase" | "secondary_purchase" | "put_on_sale" | "cancel_sale" | "put_on_auction" | "dns_auction_bid" | "cancel_auction" | "transfer" | "renew" | "change_records" | "change_sale_price";
+        /**
+         * @description Everything `DomainActionType` accepts, plus the two halves of `primary_purchase`.
+         *
+         *     `mint_purchase` selects the primary sales of never-owned domains; `expired_purchase`
+         *     selects the re-auctions of domains that expired after a year unrenewed. They are
+         *     FILTER NAMES only -- a matching row is still returned with
+         *     `action_type: primary_purchase` and the `expired_purchase` flag -- and asking for
+         *     `primary_purchase` itself keeps returning both halves. Requesting a half narrows only
+         *     the primary-purchase rows: any other type in the same request comes back untouched.
+         * @enum {string}
+         */
+        DomainActionTypeFilter: "primary_purchase" | "mint_purchase" | "expired_purchase" | "secondary_purchase" | "put_on_sale" | "cancel_sale" | "put_on_auction" | "dns_auction_bid" | "cancel_auction" | "transfer" | "renew" | "change_records" | "change_sale_price";
         DomainEnvelope: components["schemas"]["BaseEnvelope"] & {
             data: components["schemas"]["Domain"];
         };
@@ -2915,8 +2966,8 @@ export interface components {
             code: "INVALID_ARGUMENT" | "UNAUTHORIZED" | "TOKEN_INVALID" | "TOKEN_EXPIRED" | "TOKEN_REVOKED" | "FORBIDDEN" | "INSUFFICIENT_SCOPE" | "PRECONDITION_FAILED" | "NOT_FOUND" | "METHOD_NOT_ALLOWED" | "CONFLICT" | "TOO_MANY_REQUESTS" | "INTERNAL_ERROR" | "SERVICE_UNAVAILABLE" | "NOT_CONFIGURED" | "CHAIN_UNAVAILABLE" | "EXPANSION_PENDING" | "ALREADY_DEPLOYED" | "ALREADY_TRACKED" | "ACTION_IN_FLIGHT" | "NOT_DEPLOYED" | "NOT_TRACKED" | "INSUFFICIENT_BALANCE" | "TOO_MANY_DOMAINS" | "TREE_TOO_LARGE" | "PATTERN_UNBOUNDED" | "RATE_LIMITED" | "INVALID_DOMAIN" | "INVALID_ADDRESS" | "INVALID_LIMITS" | "INVALID_AMOUNT" | "INVALID_COMMISSION" | "INVALID_DESIRED_SET";
             /**
              * @description Structured context, present only for codes that define it:
-             *     `TOO_MANY_REQUESTS` — `scope` (`wallet`, `ip` or `auth`), `limit_rps`, `burst`,
-             *     `retry_after_seconds`, `message`;
+             *     `TOO_MANY_REQUESTS` — `scope` (`wallet`, `ip`, `auth`, `anonymous`, `authenticated` or `server`), `limit_rps`, `burst`,
+             *     `retry_after_seconds`, `message` (`server` has no `limit_rps` and `burst`);
              *     `INSUFFICIENT_SCOPE` — `required_scope`, `granted_scopes`;
              *     `TOKEN_EXPIRED` — `expires_at`; `TOKEN_REVOKED` — `revoked_at`;
              *     `METHOD_NOT_ALLOWED` — `allowed_methods`;
@@ -2932,7 +2983,7 @@ export interface components {
              *     `queue_depth` (the whole global queue, other tenants included) and `terminal: false`;
              *     `NOT_CONFIGURED` / `CHAIN_UNAVAILABLE` — `terminal`;
              *     `PRECONDITION_FAILED` on the buyer routes — `club_nft_count`, `required_club_nfts`,
-             *     `allowlisted`;
+             *     `invest_nft_count`, `allowlisted`;
              *     `CONFLICT` from the `Idempotency-Key` layer — `reason`, either
              *     `idempotency_key_reused` (same key, different request) or `idempotency_key_in_flight`.
              */
@@ -3276,9 +3327,12 @@ export interface components {
         /**
          * @description Action type of a TON DNS Club NFT transaction. `primary_purchase` is the mint itself,
          *     sold through a minter contract; the collection is fully minted, so no new ones occur.
+         *     `revenue_claim` is the holder collecting the item's revenue share: the NFT goes to the
+         *     RevenueDistributor and comes straight back, and that round trip is one row (the
+         *     transfer in); the return is not a separate `transfer`.
          * @enum {string}
          */
-        NftActionType: "primary_purchase" | "secondary_purchase" | "put_on_sale" | "cancel_sale" | "put_on_auction" | "auction_bid" | "cancel_auction" | "transfer" | "change_sale_price";
+        NftActionType: "primary_purchase" | "secondary_purchase" | "put_on_sale" | "cancel_sale" | "put_on_auction" | "auction_bid" | "cancel_auction" | "transfer" | "change_sale_price" | "revenue_claim";
         NftCurrentSaleSummary: {
             address: components["schemas"]["AddressObject"];
             /** Format: date-time */
@@ -3661,7 +3715,7 @@ export interface components {
         StatusUpdateQueues: {
             /** @description Items parked after repeated failures. Excluded from `state`. */
             dead_letter_depth: number | null;
-            /** @description Keyed by queue name — `domains`, `deals`, `marketplace`, `club`. Empty when unreadable. */
+            /** @description Keyed by queue name — `domains`, `deals`, `marketplace`, `club`, `invest`. Empty when unreadable. */
             queues: {
                 [key: string]: components["schemas"]["StatusQueue"];
             };
@@ -3785,6 +3839,19 @@ export interface components {
             block_ref: string | null;
             deal_address: (string & components["schemas"]["AddressObject"]) | null;
             domain_name: string | null;
+            /**
+             * @description `.ton` only, and meaningful on `primary_purchase` (and on the `dns_auction_bid`
+             *     rows of the same auction). `true` marks the re-auction of a domain that went a
+             *     full year unrenewed: anyone may then send `op::dns_balance_release`, which zeroes
+             *     the owner and opens a one-week auction. `false` is the mint of a never-owned
+             *     domain, sold by the collection in a one-hour auction.
+             *
+             *     Both settle as `action_type: primary_purchase` with the DNS collection as the
+             *     seller and no previous owner, so this flag is the only thing that tells them
+             *     apart. It is published as a field rather than a new action type deliberately --
+             *     clients matching on `action_type` keep working unchanged.
+             */
+            expired_purchase: boolean;
             is_webdom: boolean;
             lt: string;
             other_info: components["schemas"]["TransactionOtherInfo"];
@@ -3846,11 +3913,11 @@ export interface components {
             };
             /** @description Set on the `dns_auction_bid` row that opened the auction. */
             auction_started?: boolean;
-            /** @description Whether a tracked Webdom auto-bidder placed the bid. */
+            /** @description Whether a tracked webdom auto-bidder placed the bid. */
             auto_bid?: boolean;
             /** @description Auto-bidder contract. Present only when `auto_bid` is true. */
             auto_bidder_address?: string & components["schemas"]["AddressObject"];
-            /** @description Whether a tracked Webdom auto-buyer executed the purchase. */
+            /** @description Whether a tracked webdom auto-buyer executed the purchase. */
             auto_buy?: boolean;
             /** @description Auto-buyer contract. Present only when `auto_buy` is true. */
             auto_buyer_address?: string & components["schemas"]["AddressObject"];
@@ -4125,8 +4192,9 @@ export interface components {
          *     cases: `INSUFFICIENT_SCOPE` (the token was minted without the scope this route needs —
          *     scopes cannot be added to an existing token, mint a new one via
          *     `GET /auth/ton-proof/payload?scopes=…`), `PRECONDITION_FAILED` (the caller is authorized
-         *     but a state precondition fails — on the auto-buy routes, insufficient TON DNS Club NFTs,
-         *     with `details.club_nft_count` and `details.required_club_nfts`), or `FORBIDDEN`.
+         *     but a state precondition fails — on the auto-buy routes, too few TON DNS Club NFTs and no
+         *     invest NFT, with `details.club_nft_count`, `details.required_club_nfts` and
+         *     `details.invest_nft_count`), or `FORBIDDEN`.
          */
         Forbidden: {
             headers: {
@@ -4180,7 +4248,8 @@ export interface components {
          *     `terminal: true` and means an operator must act — retrying it will never succeed.
          *     `EXPANSION_PENDING` additionally carries `Retry-After`, computed from the live global
          *     expansion queue depth (`error.details.queue_depth`); honour the header rather than
-         *     polling on a fixed interval.
+         *     polling on a fixed interval. `/catalog/domains/available-labels` sends it too while its
+         *     snapshot is missing or being rebuilt.
          */
         ServiceUnavailable: {
             headers: {
@@ -4358,9 +4427,12 @@ export interface components {
         /**
          * @description Which bucket the figures describe. `wallet` and `ip` are the ordinary request buckets;
          *     `auth` is the tighter bucket charged for presenting a bad bearer credential and appears
-         *     only on a `429` that replaced a `401`.
+         *     only on a `429` that replaced a `401`. `anonymous` and `authenticated` are the ceilings
+         *     that all requests without or with a bearer share; they appear only on a `429`, whose
+         *     figures then do not describe the caller's own limit. `server` means too many slow
+         *     requests are running at this moment; that `429` carries no other `X-RateLimit-*` header.
          */
-        RateLimitScope: "wallet" | "ip" | "auth";
+        RateLimitScope: "wallet" | "ip" | "auth" | "anonymous" | "authenticated" | "server";
         /**
          * @description Correlation id, echoed from the caller's `X-Request-ID` or generated when absent.
          *     Present on every response, including errors, and mirrored in `meta.request_id`.
@@ -5499,7 +5571,7 @@ export interface operations {
     listDomains: {
         parameters: {
             query?: {
-                /** @description Category filters, OR-ed. */
+                /** @description Category filters, OR-ed. Use uncategorized for domains with no assigned categories (empty or null). */
                 categories?: string[];
                 /**
                  * @description Character-set filters for the domain label, AND-ed. An unrecognized value returns
@@ -5507,7 +5579,7 @@ export interface operations {
                  */
                 characters?: components["schemas"]["CharacterFilter"][];
                 /** @description Club-membership filters, OR-ed. */
-                clubs?: ("club_10k" | "club_100k")[];
+                clubs?: ("club_10k" | "club_100k" | "club_1m" | "club_10m" | "club_100m")[];
                 /**
                  * @description Opaque server-generated continuation token. Reuse it only with the same filters and the
                  *     same `sort`; a different `sort` returns `400`. The token is an offset into the live
@@ -5516,7 +5588,14 @@ export interface operations {
                  *     with `page_info.next_cursor = null`.
                  */
                 cursor?: components["parameters"]["Cursor"];
-                /** @description DNS record presence filters, AND-ed. */
+                /**
+                 * @description DNS record presence filters, AND-ed. `no_records` and `broken_records` are the
+                 *     inverses: `no_records` matches domains that genuinely carry no records,
+                 *     `broken_records` those whose records could not be read (see
+                 *     `DnsRecordsStatus`). Neither combines with anything — pairing either with any
+                 *     other value, or with each other, yields an empty result set rather than a
+                 *     `400`.
+                 */
                 dns_record_types?: components["schemas"]["DnsRecordType"][];
                 /** @description Domain zone filter. `ton` for `.ton` domains, `t.me` for Telegram usernames. */
                 domain_zone?: components["parameters"]["DomainZone"];
@@ -5792,7 +5871,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Action-type filters, OR-ed. */
-                action_types?: components["schemas"]["DomainActionType"][];
+                action_types?: components["schemas"]["DomainActionTypeFilter"][];
                 /** @description Exclusive seek bound on blockchain logical time (`lt`), for descending pagination. */
                 after_lt?: string;
                 /** @description Inclusive lower bound for the transaction timestamp. */
@@ -6016,7 +6095,7 @@ export interface operations {
                 domain_zone?: components["parameters"]["DomainZone"];
                 /** @description Page size, up to `100`. */
                 limit?: components["parameters"]["Limit"];
-                /** @description Restrict the feed to sales attributed to Webdom. */
+                /** @description Restrict the feed to sales attributed to webdom. */
                 only_webdom?: boolean;
                 /** @description Inclusive upper bound for normalized TON price, in TON rather than nanotons, such as `10.1`. */
                 price_ton_max?: components["parameters"]["PriceTonMax"];
@@ -6072,7 +6151,7 @@ export interface operations {
                 domain_zone?: components["parameters"]["DomainZone"];
                 /** @description Page size, up to `100`. */
                 limit?: components["parameters"]["Limit"];
-                /** @description Restrict the feed to transactions attributed to Webdom. */
+                /** @description Restrict the feed to transactions attributed to webdom. */
                 only_webdom?: boolean;
                 /** @description Inclusive upper bound for normalized TON price, in TON rather than nanotons, such as `10.1`. */
                 price_ton_max?: components["parameters"]["PriceTonMax"];
@@ -6081,7 +6160,7 @@ export interface operations {
                 /** @description Feed ordering mode. */
                 sort?: "time.desc" | "time.asc" | "price_ton.desc" | "price_ton.asc" | "domain.asc" | "domain.desc";
                 /** @description Action-type filters, OR-ed. */
-                types?: components["schemas"]["DomainActionType"][];
+                types?: components["schemas"]["DomainActionTypeFilter"][];
                 /** @description Filter for transactions involving this wallet address. */
                 user_address?: components["schemas"]["AddressObject"];
             };
@@ -6525,9 +6604,11 @@ export type DealState = components["schemas"]["DealState"];
 export type DealTiming = components["schemas"]["DealTiming"];
 export type DealType = components["schemas"]["DealType"];
 export type DnsRecords = components["schemas"]["DnsRecords"];
+export type DnsRecordsStatus = components["schemas"]["DnsRecordsStatus"];
 export type DnsRecordType = components["schemas"]["DnsRecordType"];
 export type Domain = components["schemas"]["Domain"];
 export type DomainActionType = components["schemas"]["DomainActionType"];
+export type DomainActionTypeFilter = components["schemas"]["DomainActionTypeFilter"];
 export type DomainEnvelope = components["schemas"]["DomainEnvelope"];
 export type DomainLengthAnalyticsEntry = components["schemas"]["DomainLengthAnalyticsEntry"];
 export type DomainListEnvelope = components["schemas"]["DomainListEnvelope"];
