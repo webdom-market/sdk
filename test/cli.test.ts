@@ -1798,9 +1798,9 @@ describe('cli', () => {
             command!,
             [],
             {
-                subscription_level: '2',
-                subscription_period: '30',
-                subscription_price: '1000000000'
+                user_address: TEST_ADDRESS,
+                subscription_level: '1',
+                subscription_period: '2592000'
             },
             undefined,
             {}
@@ -1818,9 +1818,11 @@ describe('cli', () => {
         expect(result).toEqual({
             route: 'buy-subscription',
             args: {
-                subscriptionLevel: 2,
-                subscriptionPeriod: 30,
-                subscriptionPrice: 1000000000n,
+                userAddress: TEST_ADDRESS,
+                web3WalletAddress: undefined,
+                subscriptionLevel: 1,
+                subscriptionPeriod: 2592000,
+                subscriptionPrice: undefined,
                 queryId: undefined
             }
         });

@@ -1675,19 +1675,23 @@ export const WORKFLOW_COMMANDS: CliCommandDefinition[] = [
         name: 'build-buy-subscription-tx',
         layer: 'workflow',
         summary: 'Build a marketplace subscription purchase transaction.',
-        description: 'Prepare a TonConnect-ready message for buying a marketplace subscription.',
+        description: 'Prepare a TonConnect-ready message for buying a marketplace subscription. It is paid in WEB3.',
         params: [
-            { name: 'subscription_level', type: 'number', required: true, description: 'Subscription level.' },
-            { name: 'subscription_period', type: 'number', required: true, description: 'Subscription period in days or marketplace-defined units.' },
-            { name: 'subscription_price', type: 'bigint', required: true, description: 'Subscription price in nanotons.' },
+            { name: 'user_address', type: 'string', required: true, description: 'Buyer wallet address.' },
+            { name: 'subscription_level', type: 'number', required: true, description: 'Subscription level. The marketplace sells level 1.' },
+            { name: 'subscription_period', type: 'number', required: true, description: 'Subscription period in seconds: 2592000 (month) or 31622400 (year).' },
+            { name: 'subscription_price', type: 'bigint', description: 'Price in WEB3 base units (3 decimals). Read from the contract when omitted; a payment of any other amount is returned.' },
+            { name: 'web3_wallet_address', type: 'string', description: 'Optional WEB3 jetton wallet override.' },
             { name: 'query_id', type: 'number', description: 'Optional query id.' }
         ],
-        examples: ['webdom build-buy-subscription-tx --subscription-level 2 --subscription-period 30 --subscription-price 1000000000'],
+        examples: ['webdom build-buy-subscription-tx --user-address UQ... --subscription-level 1 --subscription-period 2592000'],
         outputDescription: 'Prepared TonConnect transaction.',
         outputSchema: OBJECT_OUTPUT_SCHEMA,
         sdkPath: ['tx', 'marketplace', 'buySubscription'],
         mapInput(input) {
             return {
+                userAddress: input.user_address,
+                web3WalletAddress: input.web3_wallet_address,
                 subscriptionLevel: input.subscription_level,
                 subscriptionPeriod: input.subscription_period,
                 subscriptionPrice: input.subscription_price,

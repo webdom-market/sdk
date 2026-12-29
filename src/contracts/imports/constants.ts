@@ -79,7 +79,8 @@ export const Tons = {
     AUTORENEW_MARKETPLACE_FEE: toNano('0.1'),
     AUTORENEW_TOPUP_GAS_BUFFER: toNano('0.01'),
     PURCHASE_NOTIFICATION: toNano('0.03'),
-    NOTIFY_MARKETPLACE: toNano('0.01')
+    NOTIFY_MARKETPLACE: toNano('0.01'),
+    SERVICE_PAYMENT: toNano('0.1') // forwarded with a WEB3 service payment; the marketplace refuses less and returns the rest
 } as const;
 
 export const Exceptions = {

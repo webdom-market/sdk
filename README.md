@@ -76,7 +76,7 @@ import { createWebdomSdk } from '@webdom/sdk';
 
 const sdk = createWebdomSdk({
     apiBaseUrl: 'https://api.webdom.market/api/agent/v1',
-    toncenterEndpoint: 'https://mainnet-v4.tonhubapi.com',
+    toncenterEndpoint: 'https://ton.access.orbs.network/route/1/mainnet/ton-api-v4',
     tokenStorage: {
         async getToken() {
             return process.env.WEBDOM_AGENT_TOKEN ?? null;
@@ -94,7 +94,7 @@ const sdk = createWebdomSdk({
 Defaults:
 
 - `apiBaseUrl`: `https://api.webdom.market/api/agent/v1`
-- `toncenterEndpoint`: `https://mainnet-v4.tonhubapi.com`
+- `toncenterEndpoint`: `https://ton.access.orbs.network/route/1/mainnet/ton-api-v4`
 - built-in Webdom contract addresses
 - per-instance in-memory token storage
 
@@ -224,6 +224,17 @@ const tx = await sdk.tx.sales.purchaseTonSimple({
 });
 
 console.log(tx.messages);
+```
+
+A marketplace subscription is paid in WEB3. Its price follows the WEB3 rate, so it is read from the contract
+unless you pass `subscriptionPrice` (WEB3 base units, 3 decimals). A payment of any other amount is returned:
+
+```ts
+const tx = await sdk.tx.marketplace.buySubscription({
+    userAddress: 'UQ...',
+    subscriptionLevel: 1,
+    subscriptionPeriod: 2592000 // seconds: 2592000 for a month, 31622400 for a year
+});
 ```
 
 Advanced tx helpers are also available via:

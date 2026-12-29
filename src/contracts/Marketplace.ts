@@ -345,7 +345,6 @@ export class Marketplace extends DefaultContract {
         MULTIPLE_OFFER: 0x97cb2a7a & 0x0fffffff
     };
 
-    static TONS_BUY_SUBSCRIPTION = toNano('0.02');
     static TONS_MAKE_HOT = toNano('0.03');
     static TONS_DEPLOY_DEAL = toNano('0.17');
     static TONS_DEPLOY_OFFER = toNano('0.04');
@@ -899,26 +898,32 @@ export class Marketplace extends DefaultContract {
         );
     }
 
-    static buySubscriptionMessage(subscriptionLevel: number, subscriptionPeriod: number, queryId: number = 0) {
+    static buySubscriptionTransferPayload(subscriptionLevel: number, subscriptionPeriod: number) {
         return beginCell()
             .storeUint(OpCodes.BUY_SUBSCRIPTION, 32)
-            .storeUint(queryId, 64)
             .storeUint(subscriptionLevel, 8)
             .storeUint(subscriptionPeriod, 32)
             .endCell();
     }
 
+    /** The marketplace takes exactly the plan's price in WEB3: any other amount comes back. */
     static getBuySubscriptionMessageInfo(
+        userAddress: Address,
+        web3WalletAddress: Address,
+        price: bigint,
         subscriptionLevel: number,
         subscriptionPeriod: number,
-        subscriptionPrice: bigint,
         queryId: number = 0,
         marketplaceAddress: Address = Addresses.MARKETPLACE
-    ): MessageInfo {
-        return new MessageInfo(
+    ) {
+        return JettonWallet.getTransferMessageInfo(
+            web3WalletAddress,
+            price,
             marketplaceAddress,
-            subscriptionPrice + Marketplace.TONS_BUY_SUBSCRIPTION,
-            Marketplace.buySubscriptionMessage(subscriptionLevel, subscriptionPeriod, queryId)
+            userAddress,
+            Tons.SERVICE_PAYMENT,
+            Marketplace.buySubscriptionTransferPayload(subscriptionLevel, subscriptionPeriod),
+            queryId
         );
     }
 

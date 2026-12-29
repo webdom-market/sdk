@@ -471,11 +471,15 @@ Promotion prices are resolved from `marketplace.config`.
 
 ```bash
 npx @webdom/sdk build-buy-subscription-tx \
-  --subscription-level 2 \
-  --subscription-period 30 \
-  --subscription-price 1000000000 \
+  --user-address UQ... \
+  --subscription-level 1 \
+  --subscription-period 2592000 \
   --pretty
 ```
+
+A subscription is paid in WEB3. The period is in seconds: `2592000` for a month, `31622400` for a
+year. The price follows the WEB3 rate and is read from the contract, so build the transaction right
+before signing: a payment of any other amount is returned.
 
 ### "Set up an auto-bidder for X" / "Bid for me automatically"
 
