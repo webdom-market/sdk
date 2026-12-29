@@ -63,7 +63,8 @@ export type WebdomSdkContext = {
 };
 
 export const DEFAULT_WEBDOM_API_BASE_URL = 'https://api.webdom.market/api/agent/v1';
-export const DEFAULT_WEBDOM_TONCENTER_ENDPOINT = 'https://mainnet-v4.tonhubapi.com';
+/** `mainnet-v4.tonhubapi.com` answers account reads and get-methods with 403. */
+export const DEFAULT_WEBDOM_TONCENTER_ENDPOINT = 'https://ton.access.orbs.network/route/1/mainnet/ton-api-v4';
 export const DEFAULT_WEBDOM_CONTRACT_ADDRESSES_INPUT = {
     marketplace: 'EQD7-a6WPtb7w5VgoUfHJmMvakNFgitXPk3sEM8Gf_WEBDOM',
     admin: '0QCovSj8c8Ik1I-RZt7dbIOEulYe-MfJ2SN5eMhxwfACviV7',
